@@ -1,0 +1,1016 @@
+/* ==========================================================
+   DASHBOARD DE PROJETOS - CUSTOM
+   Índice:
+      1. Cores e medidas (variáveis)
+      2. Base da página
+      3. Barra de navegação (navbar)
+      4. Estrutura da página
+      5. Botões
+      6. Cards de resumo
+      7. Lista de projetos e tarefas
+      8. Formulário de projeto
+      9. Tarefas e subtarefas no formulário
+     10. Celular e acessibilidade
+   ========================================================== */
+
+
+/* ==========================================================
+   1. CORES E MEDIDAS
+   Para mudar uma cor do site inteiro, altere só aqui.
+   ========================================================== */
+:root {
+  /* Cores principais */
+  --azul-escuro: #080640;
+  --azul-logo: #1d3744;          /* cor do logo Custom (aproximada) */
+  --branco: #ffffff;
+  --preto: #000000;
+  --cinza-claro: #eef0f3;
+  --cinza-borda: #d9dde3;
+  --cinza-texto: #687386;        /* textos secundários: datas, dicas, notas */
+  --vermelho: #b42318;           /* botões de remover */
+
+  /* Azul claro da área de subtarefas (formulário) */
+  --sub-fundo: #eaf3ff;
+  --sub-borda: #9bc5f7;
+  --sub-card-fundo: #d7eaff;
+  --sub-card-borda: #80b5f2;
+  --sub-titulo: #174a83;
+
+  /* Brilho branco usado nos botões e na busca */
+  --brilho: rgba(255, 255, 255, 0.55);
+
+  /* Medidas */
+  --borda-arredondada: 14px;     /* cards */
+  --borda-pequena: 10px;         /* botões, campos e avisos */
+
+  /* Fontes */
+  --fonte-titulo: "Exo 2", "Segoe UI", system-ui, sans-serif;
+  --fonte-texto: "Public Sans", "Segoe UI", system-ui, sans-serif;
+}
+
+
+/* ==========================================================
+   2. BASE DA PÁGINA
+   ========================================================== */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--fonte-texto);
+  color: var(--preto);
+  background: var(--cinza-claro);
+  line-height: 1.5;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--fonte-titulo);
+  line-height: 1.2;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+/* O atributo "hidden" sempre esconde, mesmo em elementos com display: grid ou flex */
+[hidden] {
+  display: none !important;
+}
+
+/* Contorno visível ao navegar com o teclado (tecla Tab) */
+:focus-visible {
+  outline: 2px solid var(--branco);
+  outline-offset: 2px;
+}
+
+main :focus-visible {
+  outline-color: var(--azul-escuro);
+}
+
+
+/* ==========================================================
+   3. BARRA DE NAVEGAÇÃO (NAVBAR)
+   ========================================================== */
+.navbar {
+  position: sticky;              /* fica fixa no topo ao rolar a página */
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 14px 32px;
+  background: linear-gradient(100deg, var(--azul-escuro), var(--azul-escuro), var(--branco));
+  color: var(--branco);
+}
+
+.brand {
+  display: inline-block;
+  width: 120px;  /* Largura do logo */
+  min-height: 50px;  /* Altura obrigatória para elementos vazios */
+
+  background-image: url("logo.png");
+  background-size: contain; /* Mostra o logo inteiro sem cortar */
+  background-repeat: no-repeat;
+  background-position: center;
+}
+/* --- Botões Home e Projetos --- */
+.nav-links {
+  display: flex;
+  gap: 6px;
+}
+
+.nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.8);
+  font-weight: 500;
+  transition: background 0.2s, color 0.2s;
+}
+
+.nav-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.nav-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--branco);
+}
+
+/* Botão da página atual: fundo branco com brilho */
+.nav-btn.active {
+  background: var(--branco);
+  color: var(--azul-escuro);
+  font-weight: 600;
+  box-shadow: 0 0 18px var(--brilho);
+}
+
+/* --- Campo de busca --- */
+.search {
+  position: relative;
+  width: min(380px, 100%);
+  margin-left: auto;             /* empurra a busca para a direita */
+}
+
+.search input {
+  width: 100%;
+  padding: 10px 16px 10px 44px;  /* espaço à esquerda para a lupa */
+
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--branco);
+  font: inherit;
+  transition: background 0.2s, box-shadow 0.2s, border-color 0.2s;
+}
+
+.search input::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Ao clicar na busca, ela ganha um brilho branco */
+.search input:focus {
+  outline: none;
+  border-color: var(--branco);
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 0 0 4px rgba(255, 255, 255, 0.15),
+    0 0 22px var(--brilho);
+}
+
+/* Ícone da lupa dentro do campo */
+.search svg {
+  position: absolute;
+  left: 15px;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translateY(-50%);
+  color: rgba(255, 255, 255, 0.75);
+  pointer-events: none;          /* o clique passa direto para o campo */
+}
+
+
+/* ==========================================================
+   4. ESTRUTURA DA PÁGINA
+   ========================================================== */
+main {
+  margin: 0 auto;                /* centraliza o conteúdo */
+  padding: 36px 32px 64px;
+}
+
+/* Título da página + botão de ação ao lado */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 30px;
+}
+
+.page-head h1 {
+  font-size: 1.9rem;
+  color: var(--azul-escuro);
+}
+
+.page-head p {
+  margin: 7px 0 0;
+  color: var(--azul-logo);
+}
+
+/* Link "Voltar para projetos" */
+.voltar {
+  font-size: 20px;
+  border: none;
+  background: transparent;
+  display: inline-block;
+  margin-bottom: 14px;
+  color: var(--azul-logo);
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.9s ease, color 0.3s ease;
+}
+
+.voltar:hover {
+  transform: scale(0.9);
+  color: var(--azul-escuro);
+}
+
+
+
+/* ==========================================================
+   5. BOTÕES
+   .btn      = botão principal (azul escuro)
+   .btn-sec  = botão secundário (branco, para "Cancelar")
+   Funcionam tanto em <button> quanto em <a>.
+   ========================================================== */
+.btn,
+.btn-sec {
+  display: inline-block;
+  padding: 10px 20px;
+  border-radius: var(--borda-pequena);
+  font-weight: 600;
+  text-align: center;
+}
+
+.btn {
+  border: 0;
+  background: var(--azul-escuro);
+  color: var(--branco);
+  box-shadow: 0 6px 16px rgba(8, 6, 64, 0.3);
+  transition: transform 0.15s, box-shadow 0.2s;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 8px 22px rgba(8, 6, 64, 0.4),
+    0 0 14px var(--brilho);
+}
+
+.btn-sec {
+  border: 1px solid var(--cinza-borda);
+  background: var(--branco);
+  color: var(--azul-logo);
+}
+
+.btn-sec:hover {
+  background: var(--cinza-claro);
+}
+
+/* Botão "Editar" no rodapé do card de projeto */
+.btn-edit {
+  min-width: 132px;
+  padding: 10px 22px;
+}
+
+
+/* ==========================================================
+   6. CARDS DE RESUMO (topo da página de projetos)
+   ========================================================== */
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px;
+  margin-bottom: 28px;
+}
+
+.stat {
+  padding: 18px 20px;
+
+  border-radius: var(--borda-arredondada);
+  background: linear-gradient(135deg, var(--azul-escuro), var(--azul-logo));
+  color: var(--branco);
+  box-shadow: 0 1px 0 var(--brilho) inset;
+}
+
+.stat strong {
+  display: block;
+  font-family: var(--fonte-titulo);
+  font-size: 2rem;
+}
+
+.stat span {
+  font-size: 0.92rem;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+
+/* ==========================================================
+   7. LISTA DE PROJETOS E TAREFAS
+   ========================================================== */
+
+/* --- Grade que organiza os cards dos projetos --- */
+.projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 24px;
+}
+
+/* --- Card de um projeto --- */
+.project {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+
+  overflow: hidden;
+  border: 1px solid var(--cinza-borda);
+  border-radius: var(--borda-arredondada);
+  background: var(--branco);
+  box-shadow: 0 8px 24px rgba(8, 6, 64, 0.07);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.project:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(8, 6, 64, 0.12);
+}
+
+.project-head {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 22px 24px 18px;
+  background: var(--azul-escuro);
+  color: var(--branco);
+}
+
+.project-head h2 {
+  overflow-wrap: anywhere;       /* nomes longos quebram em vez de vazar */
+  font-size: 1.15rem;
+}
+
+.project-head p {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.project-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 0 22px 20px;
+}
+
+/* --- Barra de progresso --- */
+.progress {
+  padding: 14px 10px 6px;
+}
+
+.pausado {
+  background-color: #ad0011;
+  border: 2px solid white;
+  border-radius: 5px;
+  color: white;
+  box-shadow: 2px 2px 4px 0px #fff
+}
+.ativo{
+  background-color: #198754;
+  border: 2px solid white;
+  border-radius: 5px;
+  color: white;
+  box-shadow: 2px 2px 4px 0px #fff
+}
+
+.progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+  font-size: 0.85rem;
+  color: var(--azul-logo);
+}
+
+.progress-top strong {
+  color: var(--azul-escuro);
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;   /* números com a mesma largura */
+}
+
+.bar {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e7eaf0;
+}
+
+/* A parte preenchida. A largura vem do HTML: <i style="width:50%"> */
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--azul-escuro), var(--azul-logo));
+  transition: width 0.35s ease;
+}
+
+.progress-detail {
+  margin: 7px 0 0;
+  color: var(--cinza-texto);
+  font-size: 0.78rem;
+}
+
+/* --- Lista de tarefas --- */
+.tasks {
+  flex: 1;                       /* empurra o botão Editar para o fim do card */
+  margin: 0;
+  padding: 8px 0 12px;
+  list-style: none;
+}
+
+.task {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--cinza-claro);
+}
+
+.task:last-child {
+  border-bottom: 0;
+}
+
+.task-info {
+  min-width: 0;
+}
+
+.task-name {
+  display: block;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.task-due {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.8rem;
+  color: var(--azul-logo);
+}
+
+/* Tarefa concluída: texto riscado e mais claro */
+.task.done .task-name {
+  color: var(--cinza-texto);
+  text-decoration: line-through;
+}
+
+/* Mensagem quando o projeto não tem tarefas */
+.task-empty {
+  padding: 18px 0;
+  list-style: none;
+  color: var(--cinza-texto);
+  font-size: 0.9rem;
+}
+
+/* --- Etiquetas de status --- */
+.badge {
+  flex: none;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge.pending {                 /* Pendente */
+  background: var(--cinza-claro);
+  color: #465064;
+}
+
+.badge.progress {                /* Em andamento */
+  background: #e8eaf8;
+  color: var(--azul-escuro);
+}
+
+.badge.done {                    /* Concluída */
+  background: #e5f2ec;
+  color: #216443;
+}
+
+.badge.late {                    /* Atrasada */
+  background: #710e0e;
+    border-color: #a83d50;
+    color: #ff8494;
+}
+
+/* --- Rodapé do card com o botão Editar --- */
+.project-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--cinza-claro);
+}
+
+/* --- Mensagem quando não há nenhum projeto --- */
+.empty {
+  grid-column: 1 / -1;             /* ocupa a grade inteira */
+  padding: 54px 24px;
+
+  border: 1px dashed var(--cinza-borda);
+  border-radius: var(--borda-arredondada);
+  background: var(--branco);
+  color: var(--azul-logo);
+  text-align: center;
+}
+
+.empty h2 {
+  margin-bottom: 8px;
+  color: var(--azul-escuro);
+}
+
+.empty p {
+  margin: 0;
+  color: var(--cinza-texto);
+}
+
+
+/* ==========================================================
+   8. FORMULÁRIO DE PROJETO
+   ========================================================== */
+
+/* Largura menor: o formulário não precisa ocupar a tela toda */
+.form-page {
+  max-width: 820px;
+}
+
+/* Card branco com duas colunas */
+.form-card {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  padding: 28px;
+
+  border: 1px solid var(--cinza-borda);
+  border-top: 4px solid var(--azul-escuro);
+  border-radius: var(--borda-arredondada);
+  background: var(--branco);
+  box-shadow: 0 10px 30px rgba(8, 6, 64, 0.08);
+}
+
+/* Cada campo (nome, datas, status...) */
+.campo {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--azul-logo);
+  font-weight: 500;
+}
+
+/* Campo que ocupa a linha inteira (vale também dentro de tarefas e subtarefas) */
+.campo-full {
+  grid-column: 1 / -1;
+}
+
+.campo input[type="text"],
+.campo input[type="date"],
+.campo select,
+.campo textarea {
+  width: 100%;
+  margin-top: 6px;
+  padding: 11px 14px;
+
+  border: 1px solid var(--cinza-borda);
+  border-radius: var(--borda-pequena);
+  background: var(--branco);
+  color: var(--preto);
+  font: inherit;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.campo textarea {
+  resize: vertical;
+}
+
+.campo input:focus,
+.campo select:focus,
+.campo textarea:focus {
+  outline: none;
+  border-color: var(--azul-escuro);
+  box-shadow: 0 0 0 4px rgba(8, 6, 64, 0.12);
+}
+
+/* --- Responsáveis: cada pessoa é uma "bolinha" clicável --- */
+.responsaveis legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* A caixinha de marcar fica escondida; quem aparece é o texto */
+.chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chip span {
+  display: inline-block;
+  padding: 7px 16px;
+
+  border-radius: 999px;
+  background: var(--cinza-claro);
+  color: var(--azul-logo);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+}
+
+.chip:hover span {
+  background: var(--cinza-borda);
+}
+
+/* Pessoa marcada: fica azul escura com brilho */
+.chip input:checked + span {
+  background: var(--azul-escuro);
+  color: var(--branco);
+  box-shadow: 0 0 14px rgba(8, 6, 64, 0.35);
+}
+
+.chip input:focus-visible + span {
+  outline: 2px solid var(--azul-escuro);
+  outline-offset: 2px;
+}
+
+/* Linha dos botões "Cancelar" e "Salvar projeto" */
+.form-acoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cinza-claro);
+}
+
+/* Aviso de erro acima do formulário */
+.alerta {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+
+  border: 1.5px solid var(--preto);
+  border-radius: var(--borda-pequena);
+  background: var(--branco);
+  font-weight: 500;
+}
+
+
+/* ==========================================================
+   9. TAREFAS E SUBTAREFAS NO FORMULÁRIO
+   Usado na criação e na edição de projetos.
+   ========================================================== */
+
+/* --- Cabeçalho da seção de tarefas e das subtarefas --- */
+.tarefas-iniciais {
+  margin-top: 1rem;
+}
+
+.tarefas-cabecalho,
+.subtarefas-cabecalho {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.tarefas-cabecalho {
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.tarefas-cabecalho h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.25rem;
+}
+
+/* Textos de apoio (descrição do cabeçalho e nota no fim) */
+.tarefas-cabecalho p,
+.tarefas-nota {
+  color: var(--cinza-texto);
+  font-size: 0.9rem;
+}
+
+.tarefas-cabecalho p {
+  margin: 0;
+}
+
+.tarefas-nota {
+  margin: 0.25rem 0 0;
+}
+
+/* --- Caixa de cada tarefa e de cada subtarefa --- */
+.tarefa-form,
+.subtarefa-form {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+
+.tarefa-form legend,
+.subtarefa-form legend {
+  padding: 0 0.4rem;
+}
+
+.tarefa-form {
+  gap: 1rem;
+  margin: 0 0 1rem;
+  padding: 1.25rem;
+
+  border: 1px solid var(--cinza-borda);
+  border-radius: 12px;
+}
+
+.tarefa-form legend {
+  font-weight: 700;
+}
+
+/* Subtarefas: caixa azul clara, separada da tarefa */
+.subtarefa-form {
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 1rem;
+
+  border: 1px solid var(--sub-card-borda);
+  border-radius: 9px;
+  background: var(--sub-card-fundo);
+}
+
+.subtarefa-form legend {
+  font-weight: 600;
+  color: var(--sub-titulo);
+}
+
+/* Área azul que agrupa todas as subtarefas de uma tarefa
+   (dois nomes porque o HTML usa um em cada página) */
+.subtarefas-iniciais,
+.subtarefas-container {
+  grid-column: 1 / -1;
+  padding: 1rem;
+
+  border: 1px solid var(--sub-borda);
+  border-radius: var(--borda-pequena);
+  background: var(--sub-fundo);
+}
+
+/* Botões "Remover" */
+.remover-tarefa,
+.remover-subtarefa {
+  justify-self: end;
+  border: 0;
+  background: transparent;
+  color: var(--vermelho);
+  cursor: pointer;
+  font: inherit;
+}
+
+
+/* ==========================================================
+   10. CELULAR E ACESSIBILIDADE
+   Fica no fim do arquivo para vencer as regras acima.
+   ========================================================== */
+
+/* Tablets e celulares (menos de 820px) */
+@media (max-width: 820px) {
+  .navbar {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 16px;
+  }
+
+  /* A busca vai para uma linha própria, abaixo dos botões */
+  .search {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  main {
+    padding: 24px 16px 48px;
+  }
+
+  .projects {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Celulares (menos de 640px) */
+@media (max-width: 640px) {
+
+  /* Lista de projetos */
+  .project-head {
+    padding: 18px 18px 15px;
+  }
+
+  .project-content {
+    padding: 0 16px 16px;
+  }
+
+  .task {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .badge {
+    padding: 4px 9px;
+    font-size: 0.7rem;
+  }
+
+  .project-actions {
+    justify-content: stretch;
+  }
+
+  .btn-edit {
+    width: 100%;
+  }
+
+  /* Formulários: tudo em uma coluna */
+  .form-card {
+    grid-template-columns: 1fr;
+    padding: 20px;
+  }
+
+  .tarefa-form,
+  .subtarefa-form {
+    grid-template-columns: 1fr;
+  }
+
+  .form-acoes {
+    flex-direction: column-reverse;
+  }
+
+  .form-acoes > * {
+    width: 100%;
+  }
+}
+
+/* Para quem desativou animações no sistema */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+.conteudo-recolhivel {
+    display: contents;
+}
+
+.conteudo-recolhivel[hidden] {
+    display: none;
+}
+.alternar-recolhimento {
+ background-color: #000a51;
+    border-color: #ffffff;
+    color: rgb(255 255 255);
+}
+.alternar-recolhimento:hover {
+  background-color: #5853ec;
+}
+.btn-delete {
+    margin-left: 5px;
+    background-color: #ad0011;
+    color: #fff;
+    border: none;
+    cursor: pointer;
+}
+
+.btn-delete:hover {
+    background-color: #bb2d3b;
+}
+
+.mensagem-sucesso {
+    color: #198754;
+    margin-bottom: 20px;
+}
+
+.mensagem-erro {
+    color: #dc3545;
+    margin-bottom: 20px;
+}
+/* ==========================================================
+   11. CONTROLE DO TAMANHO DOS ÍCONES
+   ========================================================== */
+
+/* Ícones da navegação */
+.nav-btn svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+/* Ícones dentro de botões */
+button svg,
+.btn svg,
+.btn-sec svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+/* Ícones de busca */
+.search svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* Impede que SVGs ultrapassem o tamanho do elemento */
+svg {
+    max-width: 100%;
+}
+/* Fundo escuro do modal */
+.modal-erro {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, 0.6);
+}
+
+/* Esconde o modal quando não estiver sendo utilizado */
+.modal-erro[hidden] {
+    display: none;
+}
+
+/* Caixa de conteúdo */
+.modal-conteudo {
+    width: min(100%, 440px);
+    padding: 28px;
+    background: #fff;
+    color: #222;
+    border-radius: 12px;
+    box-shadow: 0 10px 35px rgba(0, 0, 0, 0.25);
+}
+
+.modal-conteudo h2 {
+    margin-top: 0;
+}
+
+.modal-conteudo p {
+    overflow-wrap: anywhere;
+}
+/* Campo com pendência na validação */
+.invalido {
+    border: 3px solid #d93025 !important;
+    outline: 2px solid rgba(217, 48, 37, 0.25);
+}
+
+/* Grupo de responsáveis sem ninguém marcado */
+.responsaveis.invalido {
+    border: 1px solid #d93025;
+    border-radius: 8px;
+}
+
+/* Lista de pendências dentro do modal */
+.lista-erros {
+    margin: 12px 0 20px;
+    padding-left: 20px;
+    text-align: left;
+}
+
+.lista-erros li {
+    margin-bottom: 6px;
+}
