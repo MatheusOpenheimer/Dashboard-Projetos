@@ -5,65 +5,11 @@
    e envio do formulário via AJAX.
 
    A página precisa ter:
-   - #data_inicio, #data_prazo, #lista-tarefas e o formulário .form-card;
-   - o modal #modalMensagem (com #mensagemModal, #listaErrosModal e #fecharModal);
-   - uma constante `pessoas` (lista de responsáveis) no script da própria página.
+   - #data_inicio, #data_prazo, #lista-tarefas, #lista-subprojetos e o formulário .form-card;
+   - o modal #modalMensagem (com #mensagemModal, #listaErrosModal e #fecharModal).
 
-   Carregue depois de js/projeto_comum.js e antes do script da página.
+   Carregue depois de js/projeto_comum.js.
    ========================================================== */
-
-// Opções de status usadas nas tarefas e subtarefas novas
-const OPCOES_STATUS = `
-    <option value="pendente" selected>Pendente</option>
-    <option value="andamento">Em andamento</option>
-    <option value="concluido">Concluído</option>
-`;
-
-/* ==========================================================
-   FUNÇÕES AUXILIARES
-   ========================================================== */
-
-// Escapa os nomes para inserção segura no HTML
-function escaparHTML(texto) {
-    return String(texto).replace(/[&<>"']/g, caractere => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#039;'
-    }[caractere]));
-}
-
-// Gera os checkboxes de responsáveis de uma tarefa ou subtarefa.
-function gerarResponsaveis(nomeCampo) {
-    return pessoas.map(pessoa => `
-        <label class="chip">
-            <input type="checkbox" name="${nomeCampo}" value="${Number(pessoa.cod_pessoa)}">
-            <span>${escaparHTML(pessoa.nome)}</span>
-        </label>
-    `).join('');
-}
-
-// Ativa o recurso de minimizar (definido em projeto_comum.js), se existir.
-function ativarMinimizar(elemento) {
-    if (typeof tornarMinimizavel === 'function') tornarMinimizavel(elemento);
-}
-
-// Mostra uma tarefa ou subtarefa recém-criada: abre se estiver recolhida,
-// leva a tela até ela e coloca o cursor no campo de nome.
-function mostrarItemNovo(item) {
-    // Se o item nasceu recolhido, clica no botão de minimizar para abri-lo
-    const botaoAbrir = item.querySelector('[aria-expanded="false"]');
-    if (botaoAbrir) botaoAbrir.click();
-
-    // A margem evita que a barra de navegação fique por cima do item
-    item.style.scrollMarginTop = '90px';
-    item.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-    // O foco só funciona com o conteúdo visível; preventScroll evita brigar com a rolagem acima
-    const campoNome = item.querySelector('input[name$="[nome]"]');
-    if (campoNome) campoNome.focus({ preventScroll: true });
-}
 
 /* ==========================================================
    VALIDAÇÃO: AVISA QUAL TAREFA ESTÁ INCOMPLETA
@@ -74,47 +20,28 @@ function registrarErro(erros, mensagem, ...campos) {
     erros.push({ mensagem, campos });
 }
 
-// Valida projeto, tarefas e subtarefas e devolve a lista de pendências.
-// As regras são as mesmas do PHP (validarProjeto e validarTarefas):
+// Tarefas visíveis (não excluídas) de uma lista, na ordem em que aparecem.
+function tarefasDoGrupo(lista) {
+    return [...lista.querySelectorAll(':scope > .tarefa-form:not([hidden])')];
+}
+
+// Valida tarefas e subtarefas e registra as pendências em "erros".
+// As regras são as mesmas do PHP (validarTarefas):
 //  - toda tarefa e subtarefa precisa de nome e prazo;
 //  - subtarefa sempre precisa de responsável;
 //  - tarefa só precisa de responsável se não tiver subtarefas;
 //  - tarefa ou subtarefa nova com o nome vazio é ignorada.
-function validarFormulario() {
-    const erros = [];
+// "prefixoRotulo" (ex.: 'Subprojeto "X": ') é colocado antes de cada mensagem.
+// "periodo" ('do projeto' ou 'do subprojeto') só muda o texto do aviso de prazo.
+function validarTarefas(erros, tarefas, prefixoRotulo = '', periodo = 'do projeto') {
+    const registrar = (mensagem, ...campos) => registrarErro(erros, prefixoRotulo + mensagem, ...campos);
 
-    const formulario = document.querySelector('.form-card');
-    const inicio = document.getElementById('data_inicio');
-    const prazo = document.getElementById('data_prazo');
-    const listaTarefas = document.getElementById('lista-tarefas');
+    tarefas.forEach((tarefa, i) => {
+        const prefixo = tarefa.dataset.prefixo;
+        const jaExiste = tarefa.querySelector(`input[name="${prefixo}[id_tarefa]"]`) !== null;
 
-    // Limpa os destaques da validação anterior
-    formulario.querySelectorAll('.invalido').forEach(el => el.classList.remove('invalido'));
-
-    // --- Dados do projeto ---
-    const campoNomeProjeto = formulario.querySelector('input[name="nome"]');
-
-    if (campoNomeProjeto.value.trim() === '') {
-        registrarErro(erros, 'Projeto: falta o nome.', campoNomeProjeto);
-    }
-
-    if (inicio.value === '') {
-        registrarErro(erros, 'Projeto: falta a data de início.', inicio);
-    }
-
-    if (prazo.value === '') {
-        registrarErro(erros, 'Projeto: falta o prazo de entrega.', prazo);
-    } else if (!prazo.checkValidity()) {
-        registrarErro(erros, 'Projeto: o prazo de entrega não pode ser anterior à data de início.', prazo);
-    }
-
-    // --- Tarefas ---
-    listaTarefas.querySelectorAll('.tarefa-form:not([hidden])').forEach((tarefa, i) => {
-        const indice = tarefa.dataset.indice;
-        const jaExiste = tarefa.querySelector(`input[name="tarefas[${indice}][id_tarefa]"]`) !== null;
-
-        const campoNome = tarefa.querySelector(`input[name="tarefas[${indice}][nome]"]`);
-        const campoPrazo = tarefa.querySelector(`input[name="tarefas[${indice}][data_prazo]"]`);
+        const campoNome = tarefa.querySelector(`input[name="${prefixo}[nome]"]`);
+        const campoPrazo = tarefa.querySelector(`input[name="${prefixo}[data_prazo]"]`);
         const nome = campoNome.value.trim();
 
         // Tarefa nova deixada vazia é ignorada ao salvar
@@ -136,23 +63,22 @@ function validarFormulario() {
 
         // Nome e prazo da tarefa
         if (nome === '') {
-            registrarErro(erros, `${rotulo}: falta o nome.`, campoNome);
+            registrar(`${rotulo}: falta o nome.`, campoNome);
         }
 
         if (campoPrazo.value === '') {
-            registrarErro(erros, `${rotulo}: falta o prazo.`, campoPrazo);
+            registrar(`${rotulo}: falta o prazo.`, campoPrazo);
         } else if (!campoPrazo.checkValidity()) {
-            registrarErro(erros, `${rotulo}: o prazo está fora do período do projeto.`, campoPrazo);
+            registrar(`${rotulo}: o prazo está fora do período ${periodo}.`, campoPrazo);
         }
 
         // Responsável da tarefa (só exigido quando não há subtarefas)
         const responsaveisTarefa = tarefa.querySelectorAll(
-            `input[name="tarefas[${indice}][responsaveis][]"]:checked`
+            `input[name="${prefixo}[responsaveis][]"]:checked`
         );
 
         if (subtarefas.length === 0 && responsaveisTarefa.length === 0) {
-            registrarErro(
-                erros,
+            registrar(
                 `${rotulo}: falta pelo menos um responsável.`,
                 tarefa.querySelector('.responsaveis')
             );
@@ -165,34 +91,137 @@ function validarFormulario() {
             const campoPrazoSub = subtarefa.querySelector('input[name$="[data_prazo]"]');
 
             if (nomeSub === '') {
-                registrarErro(erros, `${rotuloSub}: falta o nome.`, campoNomeSub);
+                registrar(`${rotuloSub}: falta o nome.`, campoNomeSub);
             }
 
             if (campoPrazoSub.value === '') {
-                registrarErro(erros, `${rotuloSub}: falta o prazo.`, campoPrazoSub);
+                registrar(`${rotuloSub}: falta o prazo.`, campoPrazoSub);
             } else if (!campoPrazoSub.checkValidity()) {
-                registrarErro(erros, `${rotuloSub}: o prazo está fora do período permitido.`, campoPrazoSub);
+                registrar(`${rotuloSub}: o prazo está fora do período permitido.`, campoPrazoSub);
             }
 
             const responsaveisSub = subtarefa.querySelectorAll('.responsaveis input[type="checkbox"]:checked');
 
             if (responsaveisSub.length === 0) {
-                registrarErro(
-                    erros,
+                registrar(
                     `${rotuloSub}: falta pelo menos um responsável.`,
                     subtarefa.querySelector('.responsaveis')
                 );
             }
         });
     });
+}
+
+// Valida os subprojetos e as tarefas de cada um (mesmas regras do PHP).
+function validarSubprojetos(erros) {
+    const lista = document.getElementById('lista-subprojetos');
+    let numero = 0;
+    let comNome = 0;
+
+    lista.querySelectorAll(':scope > .subprojeto-form:not([hidden])').forEach(bloco => {
+        const campoNome = bloco.querySelector('input[name$="[nome]"]');
+        const nome = campoNome.value.trim();
+        const jaExiste = bloco.querySelector('input[name$="[id_subprojeto]"]') !== null;
+
+        // Subprojeto novo deixado vazio é ignorado ao salvar
+        if (nome === '' && !jaExiste) return;
+
+        numero++;
+        if (nome !== '') comNome++;
+
+        const rotulo = nome ? `Subprojeto "${nome}"` : `Subprojeto ${numero}`;
+
+        if (nome === '') {
+            registrarErro(erros, `${rotulo}: falta o nome.`, campoNome);
+        }
+
+        // O prazo do subprojeto precisa estar dentro do período do projeto
+        const campoPrazo = bloco.querySelector('.prazo-subprojeto');
+        let periodoTarefas = 'do projeto';
+
+        if (campoPrazo.value === '') {
+            registrarErro(erros, `${rotulo}: falta o prazo.`, campoPrazo);
+        } else if (!campoPrazo.checkValidity()) {
+            registrarErro(erros, `${rotulo}: o prazo está fora do período do projeto.`, campoPrazo);
+        } else {
+            // Com o prazo do subprojeto correto, as tarefas ficam dentro dele
+            periodoTarefas = 'do subprojeto';
+        }
+
+        validarTarefas(
+            erros,
+            tarefasDoGrupo(bloco.querySelector('.lista-tarefas-subprojeto')),
+            `${rotulo}: `,
+            periodoTarefas
+        );
+    });
+
+    if (comNome === 0) {
+        registrarErro(erros, 'Cadastre pelo menos um subprojeto.');
+    }
+}
+
+// Valida projeto, tarefas e subtarefas e devolve a lista de pendências.
+function validarFormulario() {
+    const erros = [];
+
+    const formulario = document.querySelector('.form-card');
+    const inicio = document.getElementById('data_inicio');
+    const prazo = document.getElementById('data_prazo');
+
+    // Limpa os destaques da validação anterior
+    formulario.querySelectorAll('.invalido').forEach(el => el.classList.remove('invalido'));
+
+    // --- Dados do projeto ---
+    const campoNomeProjeto = formulario.querySelector('input[name="nome"]');
+
+    if (campoNomeProjeto.value.trim() === '') {
+        registrarErro(erros, 'Projeto: falta o nome.', campoNomeProjeto);
+    }
+
+    if (inicio.value === '') {
+        registrarErro(erros, 'Projeto: falta a data de início.', inicio);
+    }
+
+    if (prazo.value === '') {
+        registrarErro(erros, 'Projeto: falta o prazo de entrega.', prazo);
+    } else if (!prazo.checkValidity()) {
+        registrarErro(erros, 'Projeto: o prazo de entrega não pode ser anterior à data de início.', prazo);
+    }
+
+    // --- Estrutura escolhida: subprojetos OU tarefas diretas ---
+    const comSubprojetos =
+        formulario.querySelector('input[name="tem_subprojetos"]:checked')?.value === '1';
+
+    if (comSubprojetos) {
+        validarSubprojetos(erros);
+    } else {
+        validarTarefas(erros, tarefasDoGrupo(document.getElementById('lista-tarefas')));
+    }
 
     return erros;
 }
 
-// Destaca em vermelho os campos que têm pendência.
+// Abre os itens recolhidos que escondem o campo, para o usuário conseguir vê-lo.
+function expandirAteCampo(campo) {
+    for (let pai = campo.parentElement; pai; pai = pai.parentElement) {
+        if (pai.hidden && pai.matches('.conteudo-recolhivel, .subprojeto-conteudo')) {
+            const botao = pai.parentElement.querySelector(
+                ':scope > .alternar-recolhimento, :scope > .alternar-subprojeto'
+            );
+
+            if (botao) botao.click();
+        }
+    }
+}
+
+// Destaca em vermelho os campos que têm pendência (abrindo os itens recolhidos).
 function destacarErros(erros) {
     erros.forEach(erro => {
-        erro.campos.filter(Boolean).forEach(campo => campo.classList.add('invalido'));
+        erro.campos.filter(Boolean).forEach(campo => {
+            campo.classList.add('invalido');
+            expandirAteCampo(campo);
+        });
     });
 }
 
@@ -247,6 +276,11 @@ function iniciarTratamentoDeErros() {
     modal.addEventListener('click', evento => {
         if (evento.target === modal) fecharModalErro();
     });
+
+    // A tecla Esc também fecha o modal de mensagens
+    document.addEventListener('keydown', evento => {
+        if (evento.key === 'Escape' && !modal.hidden) fecharModalErro();
+    });
 }
 
 /* ==========================================================
@@ -278,7 +312,16 @@ async function enviarFormulario(formulario, aoSalvar) {
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         });
 
-        const resultado = await resposta.json();
+        // Lê como texto primeiro: se o PHP emitir um aviso/erro em HTML, o JSON quebra
+        const texto = await resposta.text();
+        let resultado;
+
+        try {
+            resultado = JSON.parse(texto);
+        } catch (erroJson) {
+            abrirModal('O servidor devolveu uma resposta inesperada. Verifique os registros de erro do PHP.');
+            return;
+        }
 
         if (resultado.sucesso) {
             salvou = true;

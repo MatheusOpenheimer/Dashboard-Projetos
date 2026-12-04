@@ -56,53 +56,94 @@
 
     // ===== DADOS DO GRÁFICO DE ATIVIDADES POR RESPONSÁVEL =====
     $sqlGrafico = "
-        SELECT
-            p.cod_pessoa,
-            p.nome,
-            COALESCE(SUM(atividades.status = 'pendente'), 0) AS pendentes,
-            COALESCE(SUM(atividades.status = 'andamento'), 0) AS andamento,
-            COALESCE(SUM(atividades.status = 'concluido'), 0) AS concluidas
-
-        FROM pessoas p
-
-        LEFT JOIN (
-            -- Tarefas que não possuem subtarefas.
             SELECT
-                tr.cod_pessoa,
-                t.status
-            FROM tarefas t
-            INNER JOIN projetos pr
-                ON pr.id_projeto = t.id_projeto
-                AND pr.ativo = 1
-            INNER JOIN tarefas_responsaveis tr
-                ON tr.id_tarefa = t.id_tarefa
-            WHERE NOT EXISTS (
-                SELECT 1
+                p.cod_pessoa,
+                p.nome,
+                COALESCE(SUM(atividades.status = 'pendente'), 0) AS pendentes,
+                COALESCE(SUM(atividades.status = 'andamento'), 0) AS andamento,
+                COALESCE(SUM(atividades.status = 'concluido'), 0) AS concluidas
+
+            FROM pessoas p
+
+            LEFT JOIN (
+                -- Tarefas diretas de projetos que não possuem subtarefas
+                SELECT
+                    tr.cod_pessoa,
+                    t.status
+                FROM tarefas t
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = t.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN tarefas_responsaveis tr
+                    ON tr.id_tarefa = t.id_tarefa
+                WHERE t.id_subprojeto IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM subtarefas s
+                        WHERE s.id_tarefa = t.id_tarefa
+                    )
+
+                UNION ALL
+
+                -- Subtarefas de tarefas diretas dos projetos
+                SELECT
+                    sr.cod_pessoa,
+                    s.status
                 FROM subtarefas s
-                WHERE s.id_tarefa = t.id_tarefa
-            )
+                INNER JOIN tarefas t
+                    ON t.id_tarefa = s.id_tarefa
+                    AND t.id_subprojeto IS NULL
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = t.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN subtarefas_responsaveis sr
+                    ON sr.id_subtarefa = s.id_subtarefa
 
-            UNION ALL
+                UNION ALL
 
-            -- Subtarefas, independentemente do status da tarefa principal.
-            SELECT
-                sr.cod_pessoa,
-                s.status
-            FROM subtarefas s
-            INNER JOIN tarefas t
-                ON t.id_tarefa = s.id_tarefa
-            INNER JOIN projetos pr
-                ON pr.id_projeto = t.id_projeto
-                AND pr.ativo = 1
-            INNER JOIN subtarefas_responsaveis sr
-                ON sr.id_subtarefa = s.id_subtarefa
+                -- Tarefas de subprojetos que não possuem subtarefas
+                SELECT
+                    tr.cod_pessoa,
+                    t.status
+                FROM tarefas t
+                INNER JOIN subprojetos sp
+                    ON sp.id_subprojeto = t.id_subprojeto
+                    AND sp.ativo = 1
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = sp.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN tarefas_responsaveis tr
+                    ON tr.id_tarefa = t.id_tarefa
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM subtarefas s
+                    WHERE s.id_tarefa = t.id_tarefa
+                )
 
-        ) AS atividades
-            ON atividades.cod_pessoa = p.cod_pessoa
+                UNION ALL
 
-        GROUP BY p.cod_pessoa, p.nome
-        ORDER BY p.nome
-    ";
+                -- Subtarefas de tarefas dos subprojetos
+                SELECT
+                    sr.cod_pessoa,
+                    s.status
+                FROM subtarefas s
+                INNER JOIN tarefas t
+                    ON t.id_tarefa = s.id_tarefa
+                INNER JOIN subprojetos sp
+                    ON sp.id_subprojeto = t.id_subprojeto
+                    AND sp.ativo = 1
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = sp.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN subtarefas_responsaveis sr
+                    ON sr.id_subtarefa = s.id_subtarefa
+
+            ) AS atividades
+                ON atividades.cod_pessoa = p.cod_pessoa
+
+            GROUP BY p.cod_pessoa, p.nome
+            ORDER BY p.nome
+        ";
 
     $resultadoGrafico = mysqli_query($conn, $sqlGrafico);
 
@@ -121,105 +162,218 @@
     }
 
 
-    #CONTAR PROJETOS CADASTRADOS
-    $cad = "SELECT COUNT(*) AS totalP FROM projetos";
-    if ($contar_p = mysqli_query($conn, $cad)){
-                    $totalP = mysqli_fetch_assoc($contar_p);
-                    $total_tela = $totalP["totalP"] ?? "00";          
-    }
-
-    #CONTAR PROJETOS CADASTRADOS INATIVOS (pausados/ não viaveis)
-    $cont_inativos = "SELECT COUNT(*) AS total FROM projetos WHERE ativo = 0";
-    if ($projetos_inativos = mysqli_query($conn, $cont_inativos)){
-                    $total_inativos = mysqli_fetch_assoc($projetos_inativos);
-                    $total_tela_inativos = $total_inativos["total"] ?? "00";          
-    }
-
-    #CONTAR PROJETOS ATIVOS != não viavel
-    $cont = "SELECT
-            SUM(status <> 'concluido')                           AS total, #projetos em andamento(ativos)
-            SUM(status = 'andamento')                             AS andamento,
-            SUM(status = 'concluido')                             AS concluidos,
-            SUM(status = 'pendente')                                AS pendentes,
-            SUM(data_prazo < '$data' AND status <> 'concluido') AS atrasados
-        FROM projetos WHERE ativo = 1";
-    if ($dados = mysqli_query($conn, $cont))  {
-        $cont_projetos = mysqli_fetch_assoc($dados);
-    } else {
-        $cont_projetos = "ERROR";
-    }
-
-    // ===== INDICADORES POR RESPONSÁVEL =====
-    $indicadoresPessoas = [];
-
-    $sqlIndicadores = "
-        SELECT
-            p.cod_pessoa,
-            p.nome,
-
-            SUM(CASE
-                WHEN atividades.data_prazo < ?
-                AND atividades.status <> 'concluido'
-                THEN 1 ELSE 0
-            END) AS atrasadas,
-
-            SUM(CASE
-                WHEN atividades.status = 'concluido'
-                THEN 1 ELSE 0
-            END) AS concluidas,
-
-            SUM(CASE
-                WHEN atividades.status = 'andamento'
-                THEN 1 ELSE 0
-            END) AS andamento,
-
-            SUM(CASE
-                WHEN atividades.status = 'pendente'
-                THEN 1 ELSE 0
-            END) AS pendentes
-
-        FROM (
-            -- Tarefas que não possuem subtarefas
+    // CONSULTA BASE: PROJETOS SEM SUBPROJETOS + TODOS OS SUBPROJETOS
+        $base_itens = "
+            -- Projetos que não possuem subprojetos
             SELECT
-                tr.cod_pessoa,
-                t.status,
-                t.data_prazo
-            FROM tarefas t
-            INNER JOIN projetos pr
-                ON pr.id_projeto = t.id_projeto
-                AND pr.ativo = 1
-            INNER JOIN tarefas_responsaveis tr
-                ON tr.id_tarefa = t.id_tarefa
+                p.status,
+                p.data_prazo,
+                p.ativo
+            FROM projetos p
             WHERE NOT EXISTS (
                 SELECT 1
-                FROM subtarefas s
-                WHERE s.id_tarefa = t.id_tarefa
+                FROM subprojetos s
+                WHERE s.id_projeto = p.id_projeto
             )
 
             UNION ALL
 
-            -- Todas as subtarefas
+            -- Subprojetos: o estado do pai tem prioridade
             SELECT
-                sr.cod_pessoa,
-                s.status,
-                s.data_prazo
-            FROM subtarefas s
-            INNER JOIN tarefas t
-                ON t.id_tarefa = s.id_tarefa
-            INNER JOIN projetos pr
-                ON pr.id_projeto = t.id_projeto
-                AND pr.ativo = 1
-            INNER JOIN subtarefas_responsaveis sr
-                ON sr.id_subtarefa = s.id_subtarefa
+                CASE
+                    WHEN p.ativo = 0 THEN p.status
+                    ELSE s.status
+                END AS status,
 
-        ) AS atividades
+                s.data_prazo,
 
-        INNER JOIN pessoas p
-            ON p.cod_pessoa = atividades.cod_pessoa
+                CASE
+                    WHEN p.ativo = 0 THEN 0
+                    ELSE s.ativo
+                END AS ativo
 
-        GROUP BY p.cod_pessoa, p.nome
-        ORDER BY p.nome
+            FROM subprojetos s
+            INNER JOIN projetos p
+                ON p.id_projeto = s.id_projeto
+        ";
+
+
+    # CONTAR PROJETOS E SUBPROJETOS CADASTRADOS
+    $cad = "
+        SELECT COUNT(*) AS totalP
+        FROM ($base_itens) AS unidades
     ";
+
+    $total_tela = 0;
+    if ($contar_p = mysqli_query($conn, $cad)) {
+        $totalP = mysqli_fetch_assoc($contar_p);
+        $total_tela = $totalP["totalP"] ?? "00";
+    }
+
+
+    # CONTAR PROJETOS E SUBPROJETOS INATIVOS
+    $cont_NV = "
+        SELECT COUNT(*) AS total
+        FROM ($base_itens) AS unidades
+        WHERE ativo = 0 AND status = 'nao_viavel'
+    ";
+
+    $total_tela_NV = 0;
+    if ($projetos_NV = mysqli_query($conn, $cont_NV)) {
+        $total_NV = mysqli_fetch_assoc($projetos_NV);
+        $total_tela_NV = $total_NV["total"] ?? "00";
+    }
+
+    $cont_pausados = "
+        SELECT COUNT(*) AS total
+        FROM ($base_itens) AS unidades
+        WHERE ativo = 0 AND status <> 'nao_viavel'
+    ";
+
+    $total_tela_pausados = 0;
+    if ($projetos_pausados = mysqli_query($conn, $cont_pausados)) {
+        $total_pausados = mysqli_fetch_assoc($projetos_pausados);
+        $total_tela_pausados = $total_pausados["total"] ?? "00";
+    }
+
+
+    # CONTAR PROJETOS E SUBPROJETOS ATIVOS
+    $cont = "
+        SELECT
+            SUM(status <> 'concluido') AS total,
+            SUM(status = 'andamento') AS andamento,
+            SUM(status = 'concluido') AS concluidos,
+            SUM(status = 'pendente') AS pendentes,
+            SUM(data_prazo < '$data' AND status <> 'concluido') AS atrasados
+        FROM ($base_itens) AS unidades
+        WHERE ativo = 1
+    ";
+
+    if ($dados = mysqli_query($conn, $cont)) {
+        $cont_projetos = mysqli_fetch_assoc($dados);
+    } else {
+        $cont_projetos = [
+            "total" => 0,
+            "andamento" => 0,
+            "concluidos" => 0,
+            "pendentes" => 0,
+            "atrasados" => 0
+        ];
+    }
+    // ===== INDICADORES POR RESPONSÁVEL =====
+    $indicadoresPessoas = [];
+
+    $sqlIndicadores = "
+            SELECT
+                p.cod_pessoa,
+                p.nome,
+
+                SUM(CASE
+                    WHEN atividades.data_prazo < ?
+                    AND atividades.status <> 'concluido'
+                    THEN 1 ELSE 0
+                END) AS atrasadas,
+
+                SUM(CASE
+                    WHEN atividades.status = 'concluido'
+                    THEN 1 ELSE 0
+                END) AS concluidas,
+
+                SUM(CASE
+                    WHEN atividades.status = 'andamento'
+                    THEN 1 ELSE 0
+                END) AS andamento,
+
+                SUM(CASE
+                    WHEN atividades.status = 'pendente'
+                    THEN 1 ELSE 0
+                END) AS pendentes
+
+            FROM (
+                -- Tarefas diretas de projetos sem subtarefas
+                SELECT
+                    tr.cod_pessoa,
+                    t.status,
+                    t.data_prazo
+                FROM tarefas t
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = t.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN tarefas_responsaveis tr
+                    ON tr.id_tarefa = t.id_tarefa
+                WHERE t.id_subprojeto IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM subtarefas s
+                        WHERE s.id_tarefa = t.id_tarefa
+                    )
+
+                UNION ALL
+
+                -- Subtarefas de tarefas diretas
+                SELECT
+                    sr.cod_pessoa,
+                    s.status,
+                    s.data_prazo
+                FROM subtarefas s
+                INNER JOIN tarefas t
+                    ON t.id_tarefa = s.id_tarefa
+                    AND t.id_subprojeto IS NULL
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = t.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN subtarefas_responsaveis sr
+                    ON sr.id_subtarefa = s.id_subtarefa
+
+                UNION ALL
+
+                -- Tarefas dos subprojetos sem subtarefas
+                SELECT
+                    tr.cod_pessoa,
+                    t.status,
+                    t.data_prazo
+                FROM tarefas t
+                INNER JOIN subprojetos sp
+                    ON sp.id_subprojeto = t.id_subprojeto
+                    AND sp.ativo = 1
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = sp.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN tarefas_responsaveis tr
+                    ON tr.id_tarefa = t.id_tarefa
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM subtarefas s
+                    WHERE s.id_tarefa = t.id_tarefa
+                )
+
+                UNION ALL
+
+                -- Subtarefas dos subprojetos
+                SELECT
+                    sr.cod_pessoa,
+                    s.status,
+                    s.data_prazo
+                FROM subtarefas s
+                INNER JOIN tarefas t
+                    ON t.id_tarefa = s.id_tarefa
+                INNER JOIN subprojetos sp
+                    ON sp.id_subprojeto = t.id_subprojeto
+                    AND sp.ativo = 1
+                INNER JOIN projetos pr
+                    ON pr.id_projeto = sp.id_projeto
+                    AND pr.ativo = 1
+                INNER JOIN subtarefas_responsaveis sr
+                    ON sr.id_subtarefa = s.id_subtarefa
+
+            ) AS atividades
+
+            INNER JOIN pessoas p
+                ON p.cod_pessoa = atividades.cod_pessoa
+
+            GROUP BY p.cod_pessoa, p.nome
+            ORDER BY p.nome
+        ";
 
     $stmtIndicadores = mysqli_prepare($conn, $sqlIndicadores);
     mysqli_stmt_bind_param($stmtIndicadores, "s", $data);
@@ -264,20 +418,47 @@
                     <strong><?=$total_tela?></strong>
                 </div>
             </article>
+
             <article class="dashboard-stat">
                 <div class="stat-icon">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                         stroke-linejoin="round" aria-hidden="true">
-                        <rect x="3" y="4" width="18" height="16" rx="2" />
-                        <path d="M3 10h18" />
+                        <path d="M5 12l4 4L19 6" />
                     </svg>
                 </div>
                 <div class="stat-info">
-                    <span>Projetos pausados/ não viáveis</span>
-                    <strong><?=$total_tela_inativos?></strong>
+                    <span> Projetos concluídos</span>
+                    <strong><?=$cont_projetos["concluidos"]?></strong>
                 </div>
             </article>
-            
+
+            <article class="dashboard-stat">
+                <div class="stat-icon">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="m9 9 6 6M15 9l-6 6" />
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span>Projetos não viáveis</span>
+                    <strong><?=$total_tela_NV?></strong>
+                </div>
+            </article>
+            <article class="dashboard-stat">
+                <div class="stat-icon">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                        <path d="M6 3L20 12L6 21Z" />
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span>Projetos pausados</span>
+                    <strong><?=$total_tela_pausados?></strong>
+                </div>
+            </article>
+
+
+
             <article class="dashboard-stat">
                 <div class="stat-icon">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -289,18 +470,6 @@
                 <div class="stat-info">
                     <span>Projetos ativos</span>
                     <strong><?=$cont_projetos["total"]?></strong>
-                </div>
-            </article>
-            <article class="dashboard-stat">
-                <div class="stat-icon">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                        stroke-linejoin="round" aria-hidden="true">
-                        <path d="M5 12l4 4L19 6" />
-                    </svg>
-                </div>
-                <div class="stat-info">
-                    <span> Projetos concluídos</span>
-                    <strong><?=$cont_projetos["concluidos"]?></strong>
                 </div>
             </article>
 
@@ -656,320 +825,779 @@
                             ) {
                                 $status = "Atrasado";
                                 $classe_status_projeto = "project-status atrasado";
-                            }
+                            } 
+                            
+                            #SUBPROJETO
+                            $subp = "SELECT * FROM subprojetos WHERE id_projeto = $id AND ativo = 1";
+                            if ($subp_dados = mysqli_query($conn, $subp)){
+                                if (!empty(mysqli_num_rows($subp_dados))) {
 
-                            // Busca as tarefas do projeto.
-                            $tarefa_dados = "SELECT * FROM tarefas WHERE id_projeto = $id ORDER BY id_tarefa";
-                            if ($tarefa = mysqli_query($conn, $tarefa_dados)) {
-                                // ===== CALCULAR PROGRESSO DO PROJETO =====
-                                $sqlProgresso = "
-                                    SELECT
-                                        COUNT(*) AS total_tarefas,
-                                        SUM(progresso = 100) AS tarefas_concluidas,
-                                        AVG(progresso) AS porcentagem
-                                    FROM (
-                                        SELECT
-                                            t.id_tarefa,
+                                    // Calcula o progresso geral do projeto considerando as tarefas de todos os subprojetos.
+                                    $sqlProgressoProjeto = "
+                                                        SELECT
+                                                            COUNT(*) AS total_tarefas,
+                                                            SUM(progresso = 100) AS tarefas_concluidas,
+                                                            AVG(progresso) AS porcentagem
+                                                        FROM (
+                                                            SELECT
+                                                                t.id_tarefa,
+                                                                CASE
+                                                                    WHEN COUNT(s.id_subtarefa) > 0 THEN
+                                                                        (
+                                                                            SUM(CASE WHEN s.status = 'concluido' THEN 1 ELSE 0 END)
+                                                                            / COUNT(s.id_subtarefa)
+                                                                        ) * 100
+                                                                    ELSE
+                                                                        CASE
+                                                                            WHEN t.status = 'concluido' THEN 100
+                                                                            ELSE 0
+                                                                        END
+                                                                END AS progresso
+                                                            FROM tarefas t
+                                                            INNER JOIN subprojetos sp
+                                                                ON sp.id_subprojeto = t.id_subprojeto
+                                                            LEFT JOIN subtarefas s
+                                                                ON s.id_tarefa = t.id_tarefa
+                                                            WHERE sp.id_projeto = $id
+                                                            AND sp.ativo = 1
+                                                            GROUP BY t.id_tarefa, t.status
+                                                        ) AS atividades
+                                                    ";
 
-                                            CASE
-                                                -- Se tiver subtarefas, calcula o progresso por elas.
-                                                WHEN COUNT(s.id_subtarefa) > 0 THEN
-                                                    (
-                                                        SUM(CASE WHEN s.status = 'concluido' THEN 1 ELSE 0 END)
-                                                        / COUNT(s.id_subtarefa)
-                                                    ) * 100
+                                    $resultadoProgressoProjeto = mysqli_query($conn, $sqlProgressoProjeto);
+                                    $dadosProgressoProjeto = mysqli_fetch_assoc($resultadoProgressoProjeto);
 
-                                                -- Se não tiver subtarefas, considera o status da tarefa.
-                                                ELSE
-                                                    CASE
-                                                        WHEN t.status = 'concluido' THEN 100
-                                                        ELSE 0
-                                                    END
-                                            END AS progresso
+                                    $total_tarefas_projeto = (int) ($dadosProgressoProjeto["total_tarefas"] ?? 0);
+                                    $tarefas_concluidas_projeto = (int) ($dadosProgressoProjeto["tarefas_concluidas"] ?? 0);
+                                    $porcentagem_projeto = round((float) ($dadosProgressoProjeto["porcentagem"] ?? 0), 2);
 
-                                        FROM tarefas t
+                                    $total_subprojetos = mysqli_num_rows($subp_dados);
 
-                                        LEFT JOIN subtarefas s
-                                            ON s.id_tarefa = t.id_tarefa
-
-                                        WHERE t.id_projeto = $id
-
-                                        GROUP BY t.id_tarefa, t.status
-                                    ) AS atividades
-                                ";
-
-                                $resultadoProgresso = mysqli_query($conn, $sqlProgresso);
-
-                                $dadosProgresso = mysqli_fetch_assoc($resultadoProgresso);
-
-                                $total_tarefas = (int) ($dadosProgresso["total_tarefas"] ?? 0);
-                                $tarefas_concluidas = (int) ($dadosProgresso["tarefas_concluidas"] ?? 0);
-                                $porcentagem = round((float) ($dadosProgresso["porcentagem"] ?? 0), 2);
-
-                                echo "<details class='project-card' data-status='" . htmlspecialchars($status_original, ENT_QUOTES, 'UTF-8') . "'>
-                                    <summary class='project-summary'>
-                                        <div class='project-card-header'>
-                                            <div>
-                                                <h3>$nome</h3>
-                                            </div>
-                                            <span class='$classe_status_projeto'>$status</span>
-                                        </div>
-                                        <div class='project-progress'>
-                                            <div class='progress-info'>
-                                                <span>Progresso do projeto</span>
-                                                <strong>$porcentagem%</strong>
-                                            </div>
-                                            <div class='progress-bar'>
-                                                <i style='width: $porcentagem%'></i>
-                                            </div>
-                                        </div>
-                                        <div class='project-footer'>
-                                            <span><strong>Prazo:</strong> $prazo</span>
-                                            <span class='project-toggle'>
-                                                $tarefas_concluidas de $total_tarefas tarefas
-                                                <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'
-                                                    stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
-                                                    <path d='M6 9l6 6 6-6' />
-                                                </svg>
-                                            </span>
-                                        </div>
-                                    </summary>
-                                    <div class='project-tasks'>";
-
-                                if ($total_tarefas > 0) {
-                                    echo "<h4>Tarefas do projeto</h4><ul class='tasks'>";
-
-                                    while ($linhat = mysqli_fetch_assoc($tarefa)) {
-                                        $id_tarefa = (int) $linhat["id_tarefa"];
-                                        $nome_tarefa = htmlspecialchars($linhat["nome"]);
-                                        // Busca os responsáveis da tarefa.
-                                        $sqlResponsaveisTarefa = "
-                                            SELECT p.cod_pessoa, p.nome
-                                            FROM tarefas_responsaveis tr
-                                            INNER JOIN pessoas p
-                                                ON p.cod_pessoa = tr.cod_pessoa
-                                            WHERE tr.id_tarefa = $id_tarefa
-                                            ORDER BY p.nome
-                                        ";
-
-                                        $resultadoResponsaveisTarefa = mysqli_query($conn, $sqlResponsaveisTarefa);
-
-                                        $nomesResponsaveisTarefa = [];
-                                        $codigosResponsaveisTarefa = [];
-
-                                        while ($responsavel = mysqli_fetch_assoc($resultadoResponsaveisTarefa)) {
-                                            $nomesResponsaveisTarefa[] = htmlspecialchars(
-                                                $responsavel["nome"],
-                                                ENT_QUOTES,
-                                                "UTF-8"
-                                            );
-                                            $codigosResponsaveisTarefa[] = (int) $responsavel["cod_pessoa"];
-                                        }
-                                        $descricao_tarefa = trim($linhat["descricao"] ?? "");
-                                        $descricao_tarefa = htmlspecialchars($descricao_tarefa);
-                                        $status_tarefa_original = $linhat["status"];
-                                        $status_tarefa = htmlspecialchars($status_tarefa_original);
-                                        $prazo_tarefa_original = $linhat["data_prazo"] ?? "";
-                                        $prazo_tarefa = htmlspecialchars($prazo_tarefa_original);
-
-                                        
-                                        if (!empty($prazo_tarefa)){
-                                            $prazo_alterar_tarefa = explode("-", $prazo_tarefa);
-                                            $prazo_tarefa = $prazo_alterar_tarefa[2] . "-" . $prazo_alterar_tarefa[1] . "-" . $prazo_alterar_tarefa[0];
-                                        }
-
-                                        if ($status_tarefa_original == "concluido") {
-                                            $classe_tarefa = "task done";
-                                            $classe_badge = "badge done";
-                                            $texto_badge = "Concluída";
-                                        } elseif (!empty($prazo_tarefa_original) && $prazo_tarefa_original < $data) {
-                                            $classe_tarefa = "task";
-                                            $classe_badge = "badge late";
-                                            $texto_badge = "Atrasada";
-                                        } elseif ($status_tarefa_original == "andamento") {
-                                            $classe_tarefa = "task";
-                                            $classe_badge = "badge progress";
-                                            $texto_badge = "Em andamento";
-                                        } else {
-                                            $classe_tarefa = "task";
-                                            $classe_badge = "badge pending";
-                                            $texto_badge = "Pendente";
-                                        }
-                                        // Verifica se a tarefa possui subtarefas.
-                                        $sqlTemSubtarefas = "
-                                            SELECT COUNT(*) AS total
-                                            FROM subtarefas
-                                            WHERE id_tarefa = $id_tarefa
-                                        ";
-
-                                        $resultadoTemSubtarefas = mysqli_query($conn, $sqlTemSubtarefas);
-                                        $dadosTemSubtarefas = mysqli_fetch_assoc($resultadoTemSubtarefas);
-
-                                        $temSubtarefas = (int) $dadosTemSubtarefas["total"] > 0;
-
-                                        $codigosTarefa = implode(",", $codigosResponsaveisTarefa);
-
-                                        echo "<li class='$classe_tarefa'
-                                            data-tipo='tarefa'
-                                            data-status='$status_tarefa_original'
-                                            data-responsaveis='$codigosTarefa'
-                                            data-tem-subtarefas='" . ($temSubtarefas ? "1" : "0") . "'>
-                                            <details class='task-details'>
-                                                <summary class='task-summary'>
-                                                    <span class='task-name'>$nome_tarefa</span>
-                                                    <span class='task-due'>Prazo: " . ($prazo_tarefa !== "" ? $prazo_tarefa : "Não definido") . "</span>
-                                                    <span class='$classe_badge'>$texto_badge</span>
-                                                </summary>
-                                                <div class='task-expanded'>";
-                                        // Exibe os responsáveis da tarefa.
-                                        if (!empty($nomesResponsaveisTarefa)) {
-                                            echo "
-                                                <div class='task-responsibles'>
-                                                    <strong>Responsáveis:</strong>
-                                                    " . implode(", ", $nomesResponsaveisTarefa) . "
+                                    // Abre o cartão do projeto principal UMA ÚNICA VEZ.
+                                    echo "
+                                        <details class='project-card' data-status='" . htmlspecialchars($status_original, ENT_QUOTES, "UTF-8") . "'>
+                                            <summary class='project-summary'>
+                                                <div class='project-card-header'>
+                                                    <div>
+                                                        <h3>$nome</h3>
+                                                    </div>
+                                                    <span class='$classe_status_projeto'>$status</span>
                                                 </div>
-                                            ";
-                                        }
-                                        if ($descricao_tarefa !== "") {
-                                            echo "<div class='task-description'><strong>Descrição:</strong><p>$descricao_tarefa</p></div>";
-                                        }
-                                        // Exibe o caminho do arquivo, quando existir.
-                                        $caminho_tarefa = htmlspecialchars(
-                                            $linhat["caminho_arquivo"] ?? "",
+
+                                                <div class='project-progress'>
+                                                    <div class='progress-info'>
+                                                        <span>Progresso do projeto</span>
+                                                        <strong>$porcentagem_projeto%</strong>
+                                                    </div>
+                                                    <div class='progress-bar'>
+                                                        <i style='width: $porcentagem_projeto%'></i>
+                                                    </div>
+                                                </div>
+
+                                                <div class='project-footer'>
+                                                    <span><strong>Prazo:</strong> $prazo</span>
+                                                    <span class='project-toggle'>
+                                                        $tarefas_concluidas_projeto de $total_tarefas_projeto tarefas
+                                                        <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'
+                                                            stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                                                            <path d='M6 9l6 6 6-6' />
+                                                        </svg>
+                                                    </span>
+                                                </div>
+                                            </summary>
+
+                                            <div class='project-tasks'>
+                                                <h4>Subprojetos ($total_subprojetos)</h4>
+                                                <div class='project-subprojects'>
+                                    ";
+
+                                    // Percorre os subprojetos pertencentes ao projeto principal.
+                                    while ($linha_subprojeto = mysqli_fetch_assoc($subp_dados)) {
+                                        $id_subprojeto = $linha_subprojeto["id_subprojeto"];
+                                        $nome_subp = $linha_subprojeto["nome"];
+                                        $descricao_subp = $linha_subprojeto["descricao"];
+                                        $descricao_subp_html = htmlspecialchars(
+                                            $descricao_subp,
                                             ENT_QUOTES,
                                             "UTF-8"
                                         );
 
-                                        if ($caminho_tarefa !== "") {
-                                            echo "
-                                                <div class='task-file'>
-                                                    <strong>Arquivo:</strong>
-                                                    <div class='file-path'>$caminho_tarefa</div>
-                                                    <button type='button' class='copy-file' data-caminho='$caminho_tarefa' onclick='copiarCaminho(this)'>
-                                                        Copiar caminho
-                                                    </button>
-                                                </div>
-                                            ";
+                                        $status_subp = $linha_subprojeto["status"] ?? "";
+                                        
+                                        $prazo_subp_original = $linha_subprojeto["data_prazo"] ?? "";
+                                        if ($prazo_subp_original != NULL) {
+                                            $prazo_subp =  explode("-",  $prazo_subp_original);
+                                            $data_prazo_subp =  $prazo_subp[2] . "-" . $prazo_subp[1] . "-" . $prazo_subp[0];
+                                        } else {
+                                            $data_prazo_subp = "Não definida";
                                         }
 
-                                        // Busca as subtarefas vinculadas à tarefa atual.
-                                        $sql_subtarefas = "SELECT * FROM subtarefas WHERE id_tarefa = $id_tarefa ORDER BY id_subtarefa";
-                                        $consulta_subtarefas = mysqli_query($conn, $sql_subtarefas);
+                                        $tarefa_dados_subp = "SELECT * FROM tarefas WHERE id_subprojeto = $id_subprojeto ORDER BY id_tarefa";
+                                        if ($tarefa = mysqli_query($conn, $tarefa_dados_subp)) {
+                                            // ===== CALCULAR PROGRESSO DO PROJETO =====
+                                            $sqlProgresso = "
+                                                SELECT
+                                                    COUNT(*) AS total_tarefas,
+                                                    SUM(progresso = 100) AS tarefas_concluidas,
+                                                    AVG(progresso) AS porcentagem
+                                                FROM (
+                                                    SELECT
+                                                        t.id_tarefa,
 
-                                        if ($consulta_subtarefas && mysqli_num_rows($consulta_subtarefas) > 0) {
-                                            echo "<div class='subtasks-panel'>
-                                                <h5>Subtarefas</h5>
-                                                <ul class='subtasks-list'>";
+                                                        CASE
+                                                            -- Se tiver subtarefas, calcula o progresso por elas.
+                                                            WHEN COUNT(s.id_subtarefa) > 0 THEN
+                                                                (
+                                                                    SUM(CASE WHEN s.status = 'concluido' THEN 1 ELSE 0 END)
+                                                                    / COUNT(s.id_subtarefa)
+                                                                ) * 100
 
-                                            while ($linha_sub = mysqli_fetch_assoc($consulta_subtarefas)) {
-                                                $nome_sub = htmlspecialchars($linha_sub["nome"]);
-                                                $id_subtarefa = (int) $linha_sub["id_subtarefa"];
-                                                // Busca os responsáveis da subtarefa.
-                                                $sqlResponsaveisSub = "
+                                                            -- Se não tiver subtarefas, considera o status da tarefa.
+                                                            ELSE
+                                                                CASE
+                                                                    WHEN t.status = 'concluido' THEN 100
+                                                                    ELSE 0
+                                                                END
+                                                        END AS progresso
+
+                                                    FROM tarefas t
+
+                                                    LEFT JOIN subtarefas s
+                                                        ON s.id_tarefa = t.id_tarefa
+
+                                                    WHERE t.id_subprojeto = $id_subprojeto
+
+                                                    GROUP BY t.id_tarefa, t.status
+                                                ) AS atividades
+                                            ";
+
+                                            $resultadoProgresso = mysqli_query($conn, $sqlProgresso);
+
+                                            $dadosProgresso = mysqli_fetch_assoc($resultadoProgresso);
+
+                                            $total_tarefas = (int) ($dadosProgresso["total_tarefas"] ?? 0);
+                                            $tarefas_concluidas = (int) ($dadosProgresso["tarefas_concluidas"] ?? 0);
+                                            $porcentagem = round((float) ($dadosProgresso["porcentagem"] ?? 0), 2);
+
+                                            $ativo_subp = (int) $linha_subprojeto["ativo"];
+
+                                            $nome_subp_html = htmlspecialchars($nome_subp, ENT_QUOTES, "UTF-8");
+
+                                            $status_subp_html = htmlspecialchars($status_subp, ENT_QUOTES, "UTF-8");
+
+                                            if ($status_subp == "concluido") {
+                                                $classe_status_subp = "badge done";
+                                                $texto_status_subp = "Concluído";
+                                            } elseif (!empty($prazo_subp_original) && $prazo_subp_original < $data && $status_subp != "concluido") {
+                                                $classe_status_subp = "badge late";
+                                                $texto_status_subp = "Atrasada";
+                                            } elseif ($status_subp == "andamento") {
+                                                $classe_status_subp = "badge progress";
+                                                $texto_status_subp = "Em andamento";
+                                             } elseif ($status_subp == "nao_viavel") {
+                                                $classe_status_subp = "badge late";
+                                                $texto_status_subp = "Não viável";
+                                            } else {
+                                                $classe_status_subp = "badge pending";
+                                                $texto_status_subp = "Pendente";
+                                            }
+
+                                            echo "
+                                                <details class='subproject-details'
+                                                    data-status='$status_subp_html'
+                                                    data-ativo='$ativo_subp'>
+
+                                                    <summary class='subproject-summary'>
+                                                        <div class='subproject-header'>
+                                                            <h4>$nome_subp_html</h4>
+                                                            <span class='task-due'>$data_prazo_subp<span>
+                                                        </div>
+
+                                                        <div class='subproject-progress'>
+                                                            <div class='progress-info'>
+                                                                <span>Progresso</span>
+                                                                <strong>$porcentagem%</strong>
+                                                            </div>
+
+                                                            <div class='progress-bar'>
+                                                                <i style='width: $porcentagem%'></i>
+                                                            </div>
+                                                        </div>
+
+                                                        <div class='subproject-footer'>
+                                                            <p>$tarefas_concluidas de $total_tarefas tarefas concluídas</p>
+                                                            <span class='$classe_status_subp'>
+                                                                $texto_status_subp
+                                                            </span>
+                                                        </div>
+                                                    </summary>
+                                                    <div class='subproject-description'>
+                                                        <h5>Descrição do subprojeto</h5>
+                                                        <p>" . (
+                                                            $descricao_subp_html !== ""
+                                                                ? nl2br($descricao_subp_html)
+                                                                : "Nenhuma descrição cadastrada."
+                                                        ) . "</p>
+                                                    </div>
+
+                                                    <div class='subproject-content'>
+                                            ";
+
+                                            if ($total_tarefas > 0) {
+                                                echo "<h4>Tarefas do projeto</h4><ul class='tasks'>";
+
+                                                while ($linhat = mysqli_fetch_assoc($tarefa)) {
+                                                    $id_tarefa = (int) $linhat["id_tarefa"];
+                                                    $nome_tarefa = htmlspecialchars($linhat["nome"]);
+                                                    // Busca os responsáveis da tarefa.
+                                                    $sqlResponsaveisTarefa = "
+                                                        SELECT p.cod_pessoa, p.nome
+                                                        FROM tarefas_responsaveis tr
+                                                        INNER JOIN pessoas p
+                                                            ON p.cod_pessoa = tr.cod_pessoa
+                                                        WHERE tr.id_tarefa = $id_tarefa
+                                                        ORDER BY p.nome
+                                                    ";
+
+                                                    $resultadoResponsaveisTarefa = mysqli_query($conn, $sqlResponsaveisTarefa);
+
+                                                    $nomesResponsaveisTarefa = [];
+                                                    $codigosResponsaveisTarefa = [];
+
+                                                    while ($responsavel = mysqli_fetch_assoc($resultadoResponsaveisTarefa)) {
+                                                        $nomesResponsaveisTarefa[] = htmlspecialchars(
+                                                            $responsavel["nome"],
+                                                            ENT_QUOTES,
+                                                            "UTF-8"
+                                                        );
+                                                        $codigosResponsaveisTarefa[] = (int) $responsavel["cod_pessoa"];
+                                                    } // fim while ($responsavel): responsáveis da tarefa
+                                                    $descricao_tarefa = trim($linhat["descricao"] ?? "");
+                                                    $descricao_tarefa = htmlspecialchars($descricao_tarefa);
+                                                    $status_tarefa_original = $linhat["status"];
+                                                    $prazo_tarefa_original = $linhat["data_prazo"] ?? "";
+                                                    $prazo_tarefa = htmlspecialchars($prazo_tarefa_original);
+
+                                                    
+                                                    if (!empty($prazo_tarefa)){
+                                                        $prazo_alterar_tarefa = explode("-", $prazo_tarefa);
+                                                        $prazo_tarefa = $prazo_alterar_tarefa[2] . "-" . $prazo_alterar_tarefa[1] . "-" . $prazo_alterar_tarefa[0];
+                                                    }
+
+                                                    if ($status_tarefa_original == "concluido") {
+                                                        $classe_tarefa = "task done";
+                                                        $classe_badge = "badge done";
+                                                        $texto_badge = "Concluída";
+                                                    } elseif (!empty($prazo_tarefa_original) && $prazo_tarefa_original < $data) {
+                                                        $classe_tarefa = "task";
+                                                        $classe_badge = "badge late";
+                                                        $texto_badge = "Atrasada";
+                                                    } elseif ($status_tarefa_original == "andamento") {
+                                                        $classe_tarefa = "task";
+                                                        $classe_badge = "badge progress";
+                                                        $texto_badge = "Em andamento";
+                                                    } else {
+                                                        $classe_tarefa = "task";
+                                                        $classe_badge = "badge pending";
+                                                        $texto_badge = "Pendente";
+                                                    }
+                                                    // Verifica se a tarefa possui subtarefas.
+                                                    $sqlTemSubtarefas = "
+                                                        SELECT COUNT(*) AS total
+                                                        FROM subtarefas
+                                                        WHERE id_tarefa = $id_tarefa
+                                                    ";
+
+                                                    $resultadoTemSubtarefas = mysqli_query($conn, $sqlTemSubtarefas);
+                                                    $dadosTemSubtarefas = mysqli_fetch_assoc($resultadoTemSubtarefas);
+
+                                                    $temSubtarefas = (int) $dadosTemSubtarefas["total"] > 0;
+
+                                                    $codigosTarefa = implode(",", $codigosResponsaveisTarefa);
+
+                                                    echo "<li class='$classe_tarefa'
+                                                        data-tipo='tarefa'
+                                                        data-status='$status_tarefa_original'
+                                                        data-responsaveis='$codigosTarefa'
+                                                        data-tem-subtarefas='" . ($temSubtarefas ? "1" : "0") . "'>
+                                                        <details class='task-details'>
+                                                            <summary class='task-summary'>
+                                                                <span class='task-name'>$nome_tarefa</span>
+                                                                <span class='task-due'>Prazo: " . ($prazo_tarefa !== "" ? $prazo_tarefa : "Não definido") . "</span>
+                                                                <span class='$classe_badge'>$texto_badge</span>
+                                                            </summary>
+                                                            <div class='task-expanded'>";
+                                                    // Exibe os responsáveis da tarefa.
+                                                    if (!empty($nomesResponsaveisTarefa)) {
+                                                        echo "
+                                                            <div class='task-responsibles'>
+                                                                <strong>Responsáveis:</strong>
+                                                                " . implode(", ", $nomesResponsaveisTarefa) . "
+                                                            </div>
+                                                        ";
+                                                    } // fim if: tarefa possui responsáveis
+                                                    if ($descricao_tarefa !== "") {
+                                                        echo "<div class='task-description'><strong>Descrição:</strong><p>$descricao_tarefa</p></div>";
+                                                    } // fim if: tarefa possui descrição
+                                                    // Exibe o caminho do arquivo, quando existir.
+                                                    $caminho_tarefa = htmlspecialchars(
+                                                        $linhat["caminho_arquivo"] ?? "",
+                                                        ENT_QUOTES,
+                                                        "UTF-8"
+                                                    );
+
+                                                    if ($caminho_tarefa !== "") {
+                                                        echo "
+                                                            <div class='task-file'>
+                                                                <strong>Arquivo:</strong>
+                                                                <div class='file-path'>$caminho_tarefa</div>
+                                                                <button type='button' class='copy-file' data-caminho='$caminho_tarefa' onclick='copiarCaminho(this)'>
+                                                                    Copiar caminho
+                                                                </button>
+                                                            </div>
+                                                        ";
+                                                    } // fim if: tarefa possui arquivo
+
+                                                    // Busca as subtarefas vinculadas à tarefa atual.
+                                                    $sql_subtarefas = "SELECT * FROM subtarefas WHERE id_tarefa = $id_tarefa ORDER BY id_subtarefa";
+                                                    $consulta_subtarefas = mysqli_query($conn, $sql_subtarefas);
+
+                                                    if ($consulta_subtarefas && mysqli_num_rows($consulta_subtarefas) > 0) {
+                                                        echo "<div class='subtasks-panel'>
+                                                            <h5>Subtarefas</h5>
+                                                            <ul class='subtasks-list'>";
+
+                                                        while ($linha_sub = mysqli_fetch_assoc($consulta_subtarefas)) {
+                                                            $nome_sub = htmlspecialchars($linha_sub["nome"]);
+                                                            $id_subtarefa = (int) $linha_sub["id_subtarefa"];
+                                                            // Busca os responsáveis da subtarefa.
+                                                            $sqlResponsaveisSub = "
+                                                                SELECT p.cod_pessoa, p.nome
+                                                                FROM subtarefas_responsaveis sr
+                                                                INNER JOIN pessoas p
+                                                                    ON p.cod_pessoa = sr.cod_pessoa
+                                                                WHERE sr.id_subtarefa = $id_subtarefa
+                                                                ORDER BY p.nome
+                                                            ";
+
+                                                            $resultadoResponsaveisSub = mysqli_query($conn, $sqlResponsaveisSub);
+
+                                                            $nomesResponsaveisSub = [];
+                                                            $codigosResponsaveisSub = [];
+
+                                                            while ($responsavel = mysqli_fetch_assoc($resultadoResponsaveisSub)) {
+                                                                $nomesResponsaveisSub[] = htmlspecialchars(
+                                                                    $responsavel["nome"],
+                                                                    ENT_QUOTES,
+                                                                    "UTF-8"
+                                                                );
+                                                                $codigosResponsaveisSub[] = (int) $responsavel["cod_pessoa"];
+                                                            } // fim while ($responsavel): responsáveis da subtarefa
+                                                            $descricao_sub = htmlspecialchars(trim($linha_sub["descricao"] ?? ""));
+                                                            $status_sub_original = $linha_sub["status"];
+                                                            $prazo_sub_original = $linha_sub["data_prazo"] ?? "";
+                                                            $prazo_sub = htmlspecialchars($prazo_sub_original);
+
+                                                            if (!empty($prazo_sub)){
+                                                                $prazo_alterar_sub = explode("-", $prazo_sub);
+                                                                $prazo_sub = $prazo_alterar_sub[2] . "-" . $prazo_alterar_sub[1] . "-" . $prazo_alterar_sub[0];
+                                                            }
+                                                            if ($status_sub_original == "concluido") {
+                                                                $classe_badge_sub = "badge done";
+                                                                $texto_badge_sub = "Concluída";
+                                                            } elseif (!empty($prazo_sub_original) && $prazo_sub_original < $data) {
+                                                                $classe_badge_sub = "badge late";
+                                                                $texto_badge_sub = "Atrasada";
+                                                            } elseif ($status_sub_original == "andamento") {
+                                                                $classe_badge_sub = "badge progress";
+                                                                $texto_badge_sub = "Em andamento";
+                                                            } else {
+                                                                $classe_badge_sub = "badge pending";
+                                                                $texto_badge_sub = "Pendente";
+                                                            }
+
+                                                            $codigosSubtarefa = implode(",", $codigosResponsaveisSub);
+
+                                                            echo "<li class='subtask-item'
+                                                                data-tipo='subtarefa'
+                                                                data-status='$status_sub_original'
+                                                                data-responsaveis='$codigosSubtarefa'>
+                                                                <details class='subtask-details'>
+                                                                    <summary class='subtask-summary'>
+                                                                        <span class='subtask-name'>$nome_sub</span>
+                                                                        <span class='subtask-due'>Prazo: " . ($prazo_sub !== "" ? $prazo_sub : "Não definido") . "</span>
+                                                                        <span class='$classe_badge_sub'>$texto_badge_sub</span>
+                                                                    </summary>";
+                                                            // Exibe os responsáveis da subtarefa.
+                                                            if (!empty($nomesResponsaveisSub)) {
+                                                                echo "
+                                                                    <div class='subtask-responsibles'>
+                                                                        <strong>Responsáveis:</strong>
+                                                                        " . implode(", ", $nomesResponsaveisSub) . "
+                                                                    </div>
+                                                                ";
+                                                            } // fim if: subtarefa possui responsáveis
+                                                            if ($descricao_sub !== "") {
+                                                                echo "<div class='subtask-description'><strong>Descrição:</strong><p>$descricao_sub</p></div>";
+                                                            } // fim if: subtarefa possui descrição
+                                                            // Exibe o caminho do arquivo da subtarefa, quando existir.
+                                                            $caminho_sub = htmlspecialchars(
+                                                                $linha_sub["caminho_arquivo"] ?? "",
+                                                                ENT_QUOTES,
+                                                                "UTF-8"
+                                                            );
+
+                                                            if ($caminho_sub !== "") {
+                                                                echo "
+                                                                    <div class='subtask-file'>
+                                                                        <strong>Arquivo:</strong>
+                                                                        <div class='file-path'>$caminho_sub</div>
+                                                                        <button type='button' class='copy-file' data-caminho='$caminho_sub' onclick='copiarCaminho(this)'>
+                                                                            Copiar caminho
+                                                                        </button>
+                                                                    </div>
+                                                                ";
+                                                            } // fim if: subtarefa possui arquivo
+
+                                                            echo "</details></li>"; // Fecha a subtarefa.
+                                                        } // fim while ($linha_sub): subtarefas da tarefa
+
+                                                        echo "</ul></div>";
+                                                    } // fim if: tarefa possui subtarefas
+
+                                                    echo "</div></details></li>"; // Fecha a tarefa.
+                                                } // fim while ($linhat): tarefas do subprojeto
+
+                                                echo "</ul>";
+                                            } else {
+                                                echo "<p class='sem-tarefas'>Nenhuma tarefa cadastrada neste subprojeto.</p>";
+                                            } // fim if: subprojeto possui tarefas
+
+                                            echo "</div></details>"; // Fecha o subprojeto atual.
+                                        } // fim if ($tarefa): consulta das tarefas do subprojeto
+
+                                    } // fim while ($linha_subprojeto): percorre os subprojetos
+
+                                    // Fecha a lista de subprojetos e o cartão do projeto principal.
+                                    echo "
+                                                </div>
+                                            </div>
+                                        </details>
+                                    ";
+
+                                } else { // fim if: projeto possui subprojetos; caso contrário, usa tarefas diretas
+                                    // Busca as tarefas do projeto.
+                                    $tarefa_dados = "SELECT * FROM tarefas WHERE id_projeto = $id ORDER BY id_tarefa";
+                                    if ($tarefa = mysqli_query($conn, $tarefa_dados)) {
+                                        // ===== CALCULAR PROGRESSO DO PROJETO =====
+                                        $sqlProgresso = "
+                                            SELECT
+                                                COUNT(*) AS total_tarefas,
+                                                SUM(progresso = 100) AS tarefas_concluidas,
+                                                AVG(progresso) AS porcentagem
+                                            FROM (
+                                                SELECT
+                                                    t.id_tarefa,
+
+                                                    CASE
+                                                        -- Se tiver subtarefas, calcula o progresso por elas.
+                                                        WHEN COUNT(s.id_subtarefa) > 0 THEN
+                                                            (
+                                                                SUM(CASE WHEN s.status = 'concluido' THEN 1 ELSE 0 END)
+                                                                / COUNT(s.id_subtarefa)
+                                                            ) * 100
+
+                                                        -- Se não tiver subtarefas, considera o status da tarefa.
+                                                        ELSE
+                                                            CASE
+                                                                WHEN t.status = 'concluido' THEN 100
+                                                                ELSE 0
+                                                            END
+                                                    END AS progresso
+
+                                                FROM tarefas t
+
+                                                LEFT JOIN subtarefas s
+                                                    ON s.id_tarefa = t.id_tarefa
+
+                                                WHERE t.id_projeto = $id
+
+                                                GROUP BY t.id_tarefa, t.status
+                                            ) AS atividades
+                                        ";
+
+                                        $resultadoProgresso = mysqli_query($conn, $sqlProgresso);
+
+                                        $dadosProgresso = mysqli_fetch_assoc($resultadoProgresso);
+
+                                        $total_tarefas = (int) ($dadosProgresso["total_tarefas"] ?? 0);
+                                        $tarefas_concluidas = (int) ($dadosProgresso["tarefas_concluidas"] ?? 0);
+                                        $porcentagem = round((float) ($dadosProgresso["porcentagem"] ?? 0), 2);
+
+                                        echo "<details class='project-card' data-status='" . htmlspecialchars($status_original, ENT_QUOTES, 'UTF-8') . "'>
+                                            <summary class='project-summary'>
+                                                <div class='project-card-header'>
+                                                    <div>
+                                                        <h3>$nome</h3>
+                                                    </div>
+                                                    <span class='$classe_status_projeto'>$status</span>
+                                                </div>
+                                                <div class='project-progress'>
+                                                    <div class='progress-info'>
+                                                        <span>Progresso do projeto</span>
+                                                        <strong>$porcentagem%</strong>
+                                                    </div>
+                                                    <div class='progress-bar'>
+                                                        <i style='width: $porcentagem%'></i>
+                                                    </div>
+                                                </div>
+                                                <div class='project-footer'>
+                                                    <span><strong>Prazo:</strong> $prazo</span>
+                                                    <span class='project-toggle'>
+                                                        $tarefas_concluidas de $total_tarefas tarefas
+                                                        <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'
+                                                            stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                                                            <path d='M6 9l6 6 6-6' />
+                                                        </svg>
+                                                    </span>
+                                                </div>
+                                            </summary>
+                                            <div class='project-tasks'>";
+
+                                        if ($total_tarefas > 0) {
+                                            echo "<h4>Tarefas do projeto</h4><ul class='tasks'>";
+
+                                            while ($linhat = mysqli_fetch_assoc($tarefa)) {
+                                                $id_tarefa = (int) $linhat["id_tarefa"];
+                                                $nome_tarefa = htmlspecialchars($linhat["nome"]);
+                                                // Busca os responsáveis da tarefa.
+                                                $sqlResponsaveisTarefa = "
                                                     SELECT p.cod_pessoa, p.nome
-                                                    FROM subtarefas_responsaveis sr
+                                                    FROM tarefas_responsaveis tr
                                                     INNER JOIN pessoas p
-                                                        ON p.cod_pessoa = sr.cod_pessoa
-                                                    WHERE sr.id_subtarefa = $id_subtarefa
+                                                        ON p.cod_pessoa = tr.cod_pessoa
+                                                    WHERE tr.id_tarefa = $id_tarefa
                                                     ORDER BY p.nome
                                                 ";
 
-                                                $resultadoResponsaveisSub = mysqli_query($conn, $sqlResponsaveisSub);
+                                                $resultadoResponsaveisTarefa = mysqli_query($conn, $sqlResponsaveisTarefa);
 
-                                                $nomesResponsaveisSub = [];
-                                                $codigosResponsaveisSub = [];
+                                                $nomesResponsaveisTarefa = [];
+                                                $codigosResponsaveisTarefa = [];
 
-                                                while ($responsavel = mysqli_fetch_assoc($resultadoResponsaveisSub)) {
-                                                    $nomesResponsaveisSub[] = htmlspecialchars(
+                                                while ($responsavel = mysqli_fetch_assoc($resultadoResponsaveisTarefa)) {
+                                                    $nomesResponsaveisTarefa[] = htmlspecialchars(
                                                         $responsavel["nome"],
                                                         ENT_QUOTES,
                                                         "UTF-8"
                                                     );
-                                                    $codigosResponsaveisSub[] = (int) $responsavel["cod_pessoa"];
+                                                    $codigosResponsaveisTarefa[] = (int) $responsavel["cod_pessoa"];
                                                 }
-                                                $descricao_sub = htmlspecialchars(trim($linha_sub["descricao"] ?? ""));
-                                                $status_sub_original = $linha_sub["status"];
-                                                $prazo_sub_original = $linha_sub["data_prazo"] ?? "";
-                                                $prazo_sub = htmlspecialchars($prazo_sub_original);
+                                                $descricao_tarefa = trim($linhat["descricao"] ?? "");
+                                                $descricao_tarefa = htmlspecialchars($descricao_tarefa);
+                                                $status_tarefa_original = $linhat["status"];
+                                                $prazo_tarefa_original = $linhat["data_prazo"] ?? "";
+                                                $prazo_tarefa = htmlspecialchars($prazo_tarefa_original);
 
-                                                if (!empty($prazo_sub)){
-                                                    $prazo_alterar_sub = explode("-", $prazo_sub);
-                                                    $prazo_sub = $prazo_alterar_sub[2] . "-" . $prazo_alterar_sub[1] . "-" . $prazo_alterar_sub[0];
+                                                
+                                                if (!empty($prazo_tarefa)){
+                                                    $prazo_alterar_tarefa = explode("-", $prazo_tarefa);
+                                                    $prazo_tarefa = $prazo_alterar_tarefa[2] . "-" . $prazo_alterar_tarefa[1] . "-" . $prazo_alterar_tarefa[0];
                                                 }
-                                                if ($status_sub_original == "concluido") {
-                                                    $classe_badge_sub = "badge done";
-                                                    $texto_badge_sub = "Concluída";
-                                                } elseif (!empty($prazo_sub_original) && $prazo_sub_original < $data) {
-                                                    $classe_badge_sub = "badge late";
-                                                    $texto_badge_sub = "Atrasada";
-                                                } elseif ($status_sub_original == "andamento") {
-                                                    $classe_badge_sub = "badge progress";
-                                                    $texto_badge_sub = "Em andamento";
+
+                                                if ($status_tarefa_original == "concluido") {
+                                                    $classe_tarefa = "task done";
+                                                    $classe_badge = "badge done";
+                                                    $texto_badge = "Concluída";
+                                                } elseif (!empty($prazo_tarefa_original) && $prazo_tarefa_original < $data) {
+                                                    $classe_tarefa = "task";
+                                                    $classe_badge = "badge late";
+                                                    $texto_badge = "Atrasada";
+                                                } elseif ($status_tarefa_original == "andamento") {
+                                                    $classe_tarefa = "task";
+                                                    $classe_badge = "badge progress";
+                                                    $texto_badge = "Em andamento";
                                                 } else {
-                                                    $classe_badge_sub = "badge pending";
-                                                    $texto_badge_sub = "Pendente";
+                                                    $classe_tarefa = "task";
+                                                    $classe_badge = "badge pending";
+                                                    $texto_badge = "Pendente";
                                                 }
+                                                // Verifica se a tarefa possui subtarefas.
+                                                $sqlTemSubtarefas = "
+                                                    SELECT COUNT(*) AS total
+                                                    FROM subtarefas
+                                                    WHERE id_tarefa = $id_tarefa
+                                                ";
 
-                                                $codigosSubtarefa = implode(",", $codigosResponsaveisSub);
+                                                $resultadoTemSubtarefas = mysqli_query($conn, $sqlTemSubtarefas);
+                                                $dadosTemSubtarefas = mysqli_fetch_assoc($resultadoTemSubtarefas);
 
-                                                echo "<li class='subtask-item'
-                                                    data-tipo='subtarefa'
-                                                    data-status='$status_sub_original'
-                                                    data-responsaveis='$codigosSubtarefa'>
-                                                    <details class='subtask-details'>
-                                                        <summary class='subtask-summary'>
-                                                            <span class='subtask-name'>$nome_sub</span>
-                                                            <span class='subtask-due'>Prazo: " . ($prazo_sub !== "" ? $prazo_sub : "Não definido") . "</span>
-                                                            <span class='$classe_badge_sub'>$texto_badge_sub</span>
-                                                        </summary>";
-                                                // Exibe os responsáveis da subtarefa.
-                                                if (!empty($nomesResponsaveisSub)) {
+                                                $temSubtarefas = (int) $dadosTemSubtarefas["total"] > 0;
+
+                                                $codigosTarefa = implode(",", $codigosResponsaveisTarefa);
+
+                                                echo "<li class='$classe_tarefa'
+                                                    data-tipo='tarefa'
+                                                    data-status='$status_tarefa_original'
+                                                    data-responsaveis='$codigosTarefa'
+                                                    data-tem-subtarefas='" . ($temSubtarefas ? "1" : "0") . "'>
+                                                    <details class='task-details'>
+                                                        <summary class='task-summary'>
+                                                            <span class='task-name'>$nome_tarefa</span>
+                                                            <span class='task-due'>Prazo: " . ($prazo_tarefa !== "" ? $prazo_tarefa : "Não definido") . "</span>
+                                                            <span class='$classe_badge'>$texto_badge</span>
+                                                        </summary>
+                                                        <div class='task-expanded'>";
+                                                // Exibe os responsáveis da tarefa.
+                                                if (!empty($nomesResponsaveisTarefa)) {
                                                     echo "
-                                                        <div class='subtask-responsibles'>
+                                                        <div class='task-responsibles'>
                                                             <strong>Responsáveis:</strong>
-                                                            " . implode(", ", $nomesResponsaveisSub) . "
+                                                            " . implode(", ", $nomesResponsaveisTarefa) . "
                                                         </div>
                                                     ";
                                                 }
-                                                if ($descricao_sub !== "") {
-                                                    echo "<div class='subtask-description'><strong>Descrição:</strong><p>$descricao_sub</p></div>";
+                                                if ($descricao_tarefa !== "") {
+                                                    echo "<div class='task-description'><strong>Descrição:</strong><p>$descricao_tarefa</p></div>";
                                                 }
-                                                // Exibe o caminho do arquivo da subtarefa, quando existir.
-                                                $caminho_sub = htmlspecialchars(
-                                                    $linha_sub["caminho_arquivo"] ?? "",
+                                                // Exibe o caminho do arquivo, quando existir.
+                                                $caminho_tarefa = htmlspecialchars(
+                                                    $linhat["caminho_arquivo"] ?? "",
                                                     ENT_QUOTES,
                                                     "UTF-8"
                                                 );
 
-                                                if ($caminho_sub !== "") {
+                                                if ($caminho_tarefa !== "") {
                                                     echo "
-                                                        <div class='subtask-file'>
+                                                        <div class='task-file'>
                                                             <strong>Arquivo:</strong>
-                                                            <div class='file-path'>$caminho_sub</div>
-                                                            <button type='button' class='copy-file' data-caminho='$caminho_sub' onclick='copiarCaminho(this)'>
+                                                            <div class='file-path'>$caminho_tarefa</div>
+                                                            <button type='button' class='copy-file' data-caminho='$caminho_tarefa' onclick='copiarCaminho(this)'>
                                                                 Copiar caminho
                                                             </button>
                                                         </div>
                                                     ";
                                                 }
 
-                                                echo "</details></li>";
+                                                // Busca as subtarefas vinculadas à tarefa atual.
+                                                $sql_subtarefas = "SELECT * FROM subtarefas WHERE id_tarefa = $id_tarefa ORDER BY id_subtarefa";
+                                                $consulta_subtarefas = mysqli_query($conn, $sql_subtarefas);
+
+                                                if ($consulta_subtarefas && mysqli_num_rows($consulta_subtarefas) > 0) {
+                                                    echo "<div class='subtasks-panel'>
+                                                        <h5>Subtarefas</h5>
+                                                        <ul class='subtasks-list'>";
+
+                                                    while ($linha_sub = mysqli_fetch_assoc($consulta_subtarefas)) {
+                                                        $nome_sub = htmlspecialchars($linha_sub["nome"]);
+                                                        $id_subtarefa = (int) $linha_sub["id_subtarefa"];
+                                                        // Busca os responsáveis da subtarefa.
+                                                        $sqlResponsaveisSub = "
+                                                            SELECT p.cod_pessoa, p.nome
+                                                            FROM subtarefas_responsaveis sr
+                                                            INNER JOIN pessoas p
+                                                                ON p.cod_pessoa = sr.cod_pessoa
+                                                            WHERE sr.id_subtarefa = $id_subtarefa
+                                                            ORDER BY p.nome
+                                                        ";
+
+                                                        $resultadoResponsaveisSub = mysqli_query($conn, $sqlResponsaveisSub);
+
+                                                        $nomesResponsaveisSub = [];
+                                                        $codigosResponsaveisSub = [];
+
+                                                        while ($responsavel = mysqli_fetch_assoc($resultadoResponsaveisSub)) {
+                                                            $nomesResponsaveisSub[] = htmlspecialchars(
+                                                                $responsavel["nome"],
+                                                                ENT_QUOTES,
+                                                                "UTF-8"
+                                                            );
+                                                            $codigosResponsaveisSub[] = (int) $responsavel["cod_pessoa"];
+                                                        }
+                                                        $descricao_sub = htmlspecialchars(trim($linha_sub["descricao"] ?? ""));
+                                                        $status_sub_original = $linha_sub["status"];
+                                                        $prazo_sub_original = $linha_sub["data_prazo"] ?? "";
+                                                        $prazo_sub = htmlspecialchars($prazo_sub_original);
+
+                                                        if (!empty($prazo_sub)){
+                                                            $prazo_alterar_sub = explode("-", $prazo_sub);
+                                                            $prazo_sub = $prazo_alterar_sub[2] . "-" . $prazo_alterar_sub[1] . "-" . $prazo_alterar_sub[0];
+                                                        }
+                                                        if ($status_sub_original == "concluido") {
+                                                            $classe_badge_sub = "badge done";
+                                                            $texto_badge_sub = "Concluída";
+                                                        } elseif (!empty($prazo_sub_original) && $prazo_sub_original < $data) {
+                                                            $classe_badge_sub = "badge late";
+                                                            $texto_badge_sub = "Atrasada";
+                                                        } elseif ($status_sub_original == "andamento") {
+                                                            $classe_badge_sub = "badge progress";
+                                                            $texto_badge_sub = "Em andamento";
+                                                        } else {
+                                                            $classe_badge_sub = "badge pending";
+                                                            $texto_badge_sub = "Pendente";
+                                                        }
+
+                                                        $codigosSubtarefa = implode(",", $codigosResponsaveisSub);
+
+                                                        echo "<li class='subtask-item'
+                                                            data-tipo='subtarefa'
+                                                            data-status='$status_sub_original'
+                                                            data-responsaveis='$codigosSubtarefa'>
+                                                            <details class='subtask-details'>
+                                                                <summary class='subtask-summary'>
+                                                                    <span class='subtask-name'>$nome_sub</span>
+                                                                    <span class='subtask-due'>Prazo: " . ($prazo_sub !== "" ? $prazo_sub : "Não definido") . "</span>
+                                                                    <span class='$classe_badge_sub'>$texto_badge_sub</span>
+                                                                </summary>";
+                                                        // Exibe os responsáveis da subtarefa.
+                                                        if (!empty($nomesResponsaveisSub)) {
+                                                            echo "
+                                                                <div class='subtask-responsibles'>
+                                                                    <strong>Responsáveis:</strong>
+                                                                    " . implode(", ", $nomesResponsaveisSub) . "
+                                                                </div>
+                                                            ";
+                                                        }
+                                                        if ($descricao_sub !== "") {
+                                                            echo "<div class='subtask-description'><strong>Descrição:</strong><p>$descricao_sub</p></div>";
+                                                        }
+                                                        // Exibe o caminho do arquivo da subtarefa, quando existir.
+                                                        $caminho_sub = htmlspecialchars(
+                                                            $linha_sub["caminho_arquivo"] ?? "",
+                                                            ENT_QUOTES,
+                                                            "UTF-8"
+                                                        );
+
+                                                        if ($caminho_sub !== "") {
+                                                            echo "
+                                                                <div class='subtask-file'>
+                                                                    <strong>Arquivo:</strong>
+                                                                    <div class='file-path'>$caminho_sub</div>
+                                                                    <button type='button' class='copy-file' data-caminho='$caminho_sub' onclick='copiarCaminho(this)'>
+                                                                        Copiar caminho
+                                                                    </button>
+                                                                </div>
+                                                            ";
+                                                        }
+
+                                                        echo "</details></li>";
+                                                    }
+
+                                                    echo "</ul></div>";
+                                                }
+
+                                                echo "</div></details></li>";
                                             }
 
-                                            echo "</ul></div>";
+                                            echo "</ul>";
+                                        } else {
+                                            echo "<p class='sem-tarefas'>Nenhuma tarefa cadastrada neste projeto.</p>";
                                         }
 
-                                        echo "</div></details></li>";
+                                        echo "</div></details>";
                                     }
-
-                                    echo "</ul>";
-                                } else {
-                                    echo "<p class='sem-tarefas'>Nenhuma tarefa cadastrada neste projeto.</p>";
                                 }
-
-                                echo "</div></details>";
-                            }
-                        
+                        }
                     }
                 }
                  ?>
@@ -979,7 +1607,8 @@
         <!-- Rodapé -->
         <footer class="dashboard-footer">
             <span><strong>CUSTOM</strong> | Painel interno de gestão de projetos</span>
-            <span>2026 &copy; CUSTOM</span>
+
+            <span>2026 &copy; CUSTOM | <span>Desenvolvido por Matheus Openheimer</span></span>
         </footer>
 
     </main>

@@ -70,6 +70,115 @@ function dataBrasileira($data) {
     $timestamp = strtotime($data);
     return $timestamp ? date('d/m/Y', $timestamp) : 'Não definida';
 }
+
+
+function buscarTarefas($conn, $id, $idSubprojeto = null) {
+    if ($idSubprojeto !== null) {
+        $sql = "SELECT id_tarefa, nome, descricao, data_prazo, status
+                FROM tarefas
+                WHERE id_subprojeto = ?
+                ORDER BY id_tarefa";
+        $stmt = mysqli_prepare($conn, $sql);
+        mysqli_stmt_bind_param($stmt, "i", $idSubprojeto);
+    } else {
+        $sql = "SELECT id_tarefa, nome, descricao, data_prazo, status
+                FROM tarefas
+                WHERE id_projeto = ?
+                ORDER BY id_tarefa";
+        $stmt = mysqli_prepare($conn, $sql);
+        mysqli_stmt_bind_param($stmt, "i", $id);
+    }
+
+    mysqli_stmt_execute($stmt);
+    $resultado = mysqli_stmt_get_result($stmt);
+
+    $lista = [];
+
+    while ($tarefa = mysqli_fetch_assoc($resultado)) {
+        $idTarefa = (int) $tarefa['id_tarefa'];
+
+        $sqlSub = "SELECT nome, descricao, data_prazo, status
+                   FROM subtarefas
+                   WHERE id_tarefa = ?
+                   ORDER BY id_subtarefa";
+
+        $stmtSub = mysqli_prepare($conn, $sqlSub);
+        mysqli_stmt_bind_param($stmtSub, "i", $idTarefa);
+        mysqli_stmt_execute($stmtSub);
+
+        $resultadoSub = mysqli_stmt_get_result($stmtSub);
+
+        $tarefa['subtarefas'] = [];
+
+        while ($sub = mysqli_fetch_assoc($resultadoSub)) {
+            $tarefa['subtarefas'][] = $sub;
+        }
+
+        mysqli_stmt_close($stmtSub);
+
+        // Calcula o progresso individual da tarefa.
+        if (count($tarefa['subtarefas']) > 0) {
+            $totalSub = count($tarefa['subtarefas']);
+            $concluidasSub = 0;
+
+            foreach ($tarefa['subtarefas'] as $sub) {
+                if ($sub['status'] === 'concluido') {
+                    $concluidasSub++;
+                }
+            }
+
+            $tarefa['progresso'] = ($concluidasSub / $totalSub) * 100;
+        } else {
+            $tarefa['progresso'] =
+                $tarefa['status'] === 'concluido' ? 100 : 0;
+        }
+
+        $lista[] = $tarefa;
+    }
+
+    mysqli_stmt_close($stmt);
+
+    return $lista;
+}
+
+function calcularProgresso($tarefas) {
+    $total = count($tarefas);
+    $concluidas = 0;
+    $somaProgresso = 0;
+
+    foreach ($tarefas as $tarefa) {
+        $somaProgresso += $tarefa['progresso'];
+
+        if ($tarefa['progresso'] == 100) {
+            $concluidas++;
+        }
+    }
+
+    return [
+        'total' => $total,
+        'concluidas' => $concluidas,
+        'percentual' => $total > 0
+            ? (int) round($somaProgresso / $total)
+            : 0
+    ];
+}
+
+function classeStatus($status) {
+    return [
+        'concluido' => 'done',
+        'andamento' => 'progress',
+        'pendente' => 'pending'
+    ][$status] ?? 'pending';
+}
+
+function textoStatus($status) {
+    return [
+        'pendente' => 'Pendente',
+        'andamento' => 'Em andamento',
+        'concluido' => 'Concluída'
+    ][$status] ?? 'Não definido';
+}
+
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -151,37 +260,93 @@ function dataBrasileira($data) {
             <?php if ($projetos && mysqli_num_rows($projetos) > 0): ?>
             <?php while ($linha = mysqli_fetch_assoc($projetos)): ?>
             <?php
+                        
                         $id = (int) $linha['id_projeto'];
                         $nome = htmlspecialchars($linha['nome'] ?? '', ENT_QUOTES, 'UTF-8');
                         $data_prazo = dataBrasileira($linha['data_prazo'] ?? '');
                         $ativo = (int) ($linha['ativo'] ?? 0);
+                        
+                        $statusProjeto = $linha['status'] ?? '';
 
-                        $sql_tarefas = "SELECT nome, data_prazo, status
-                                        FROM tarefas
-                                        WHERE id_projeto = ?";
-                        $stmt_tarefas = mysqli_prepare($conn, $sql_tarefas);
-                        mysqli_stmt_bind_param($stmt_tarefas, "i", $id);
-                        mysqli_stmt_execute($stmt_tarefas);
-                        $tarefas = mysqli_stmt_get_result($stmt_tarefas);
+                        if ($statusProjeto === 'nao_viavel') {
+                            $classeProjeto = 'nao-viavel';
+                        } elseif ($ativo === 0) {
+                            $classeProjeto = 'pausado';
+                        } else {
+                            $classeProjeto = '';
+                        }
+                        // Busca todos os subprojetos cadastrados.
+                        $sql_subprojetos = "SELECT id_subprojeto, nome, status, ativo
+                                            FROM subprojetos
+                                            WHERE id_projeto = ?
+                                            ORDER BY id_subprojeto";
 
-                        $lista_tarefas = [];
-                        $total_tarefas = 0;
-                        $tarefas_concluidas = 0;
+                        $stmt_subprojetos = mysqli_prepare($conn, $sql_subprojetos);
+                        mysqli_stmt_bind_param($stmt_subprojetos, "i", $id);
+                        mysqli_stmt_execute($stmt_subprojetos);
 
-                        while ($tarefa = mysqli_fetch_assoc($tarefas)) {
-                            $lista_tarefas[] = $tarefa;
-                            $total_tarefas++;
-                            if (($tarefa['status'] ?? '') === 'concluido') {
-                                $tarefas_concluidas++;
-                            }
+                        $resultado_subprojetos = mysqli_stmt_get_result($stmt_subprojetos);
+
+                        $lista_subprojetos = [];
+
+                        while ($subprojeto = mysqli_fetch_assoc($resultado_subprojetos)) {
+                           
+                                $subprojeto['tarefas'] = buscarTarefas(
+                                    $conn,
+                                    $id,
+                                    (int) $subprojeto['id_subprojeto']
+                                );
+
+                                $subprojeto['indicadores'] = calcularProgresso(
+                                    $subprojeto['tarefas']
+                                );
+
+                                $lista_subprojetos[] = $subprojeto;
+                            
                         }
 
-                        $percentual = $total_tarefas > 0
-                            ? (int) round(($tarefas_concluidas / $total_tarefas) * 100)
-                            : 0;
+                        mysqli_stmt_close($stmt_subprojetos);
+
+                        // Verifica se o projeto possui subprojetos cadastrados,
+                        // mesmo que todos estejam inativos.
+                        $stmt_verifica = mysqli_prepare(
+                            $conn,
+                            "SELECT COUNT(*) AS total FROM subprojetos WHERE id_projeto = ?"
+                        );
+
+                        mysqli_stmt_bind_param($stmt_verifica, "i", $id);
+                        mysqli_stmt_execute($stmt_verifica);
+
+                        $verificacao = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt_verifica));
+                        $tem_subprojetos = (int) $verificacao['total'] > 0;
+
+                        mysqli_stmt_close($stmt_verifica);
+
+                        // Calcula o progresso geral.
+                        if ($tem_subprojetos) {
+                            $todasTarefas = [];
+
+                            foreach ($lista_subprojetos as $subprojeto) {
+                                $todasTarefas = array_merge(
+                                    $todasTarefas,
+                                    $subprojeto['tarefas']
+                                );
+                            }
+
+                            $indicadores = calcularProgresso($todasTarefas);
+                        } else {
+                            // Projeto sem subprojetos: utiliza tarefas diretas.
+                            $lista_tarefas = buscarTarefas($conn, $id);
+                            $indicadores = calcularProgresso($lista_tarefas);
+                        }
+
+                        $total_tarefas = $indicadores['total'];
+                        $tarefas_concluidas = $indicadores['concluidas'];
+                        $percentual = $indicadores['percentual'];
+
                     ?>
 
-            <article class="project">
+            <article class="project <?= $classeProjeto ?>">
                 <div class="project-head">
                     <div class="texto-head">
                         <h2><?= $nome ?></h2>
@@ -202,50 +367,351 @@ function dataBrasileira($data) {
                     </div>
                 </div>
 
+
                 <div class="project-content">
+
+                    <!-- Progresso geral do projeto -->
                     <div class="progress">
                         <div class="progress-top">
-                            <span>Progresso</span>
+                            <span>Progresso geral</span>
                             <strong><?= $percentual ?>%</strong>
                         </div>
+
                         <div class="bar" role="progressbar" aria-label="Progresso do projeto" aria-valuemin="0"
                             aria-valuemax="100" aria-valuenow="<?= $percentual ?>">
                             <i style="width: <?= $percentual ?>%"></i>
                         </div>
+
                         <p class="progress-detail">
-                            <?= $tarefas_concluidas ?> de <?= $total_tarefas ?> tarefas concluídas
+                            <?= $tarefas_concluidas ?> de <?= $total_tarefas ?>
+                            tarefas concluídas
                         </p>
                     </div>
 
-                    <ul class="tasks">
-                        <?php if ($total_tarefas > 0): ?>
-                        <?php foreach ($lista_tarefas as $tarefa): ?>
-                        <?php
-                                            $nome_tarefa = htmlspecialchars($tarefa['nome'] ?? '', ENT_QUOTES, 'UTF-8');
-                                            $prazo_tarefa = dataBrasileira($tarefa['data_prazo'] ?? '');
-                                            $status_tarefa = $tarefa['status'] ?? '';
-                                            $classe = $status_tarefa === 'concluido' ? 'done' : (
-                                                $status_tarefa === 'andamento' ? 'progress' : 'pending'
-                                            );
-                                            $status_texto = [
-                                                'pendente' => 'Pendente',
-                                                'andamento' => 'Em andamento',
-                                                'concluido' => 'Concluída'
-                                            ][$status_tarefa] ?? 'Não definido';
-                                        ?>
-                        <li class="task <?= $classe ?>">
-                            <div class="task-info">
-                                <span class="task-name"><?= $nome_tarefa ?></span>
-                                <span class="task-due">Prazo:
-                                    <?= htmlspecialchars($prazo_tarefa, ENT_QUOTES, 'UTF-8') ?></span>
+                    <?php if ($tem_subprojetos): ?>
+
+                    <?php if (count($lista_subprojetos) > 0): ?>
+
+                    <?php foreach ($lista_subprojetos as $subprojeto): ?>
+
+                    <?php
+                                    $idSub = (int) $subprojeto['id_subprojeto'];
+                                    $nomeSub = htmlspecialchars(
+                                        $subprojeto['nome'],
+                                        ENT_QUOTES,
+                                        'UTF-8'
+                                    );
+
+                                    $tarefasSub = $subprojeto['tarefas'];
+                                    $indicadoresSub = $subprojeto['indicadores'];
+                                ?>
+
+                    <details class="subproject-section">
+
+                        <summary class="subproject-head">
+                            <h3><?= $nomeSub ?></h3>
+                        </summary>
+
+                        <div class="progress">
+                            <div class="progress-top">
+                                <span>Progresso do subprojeto</span>
+                                <strong>
+                                    <?= $indicadoresSub['percentual'] ?>%
+                                </strong>
                             </div>
-                            <span class="badge <?= $classe ?>"><?= $status_texto ?></span>
-                        </li>
-                        <?php endforeach; ?>
+
+                            <div class="bar" role="progressbar" aria-label="Progresso do subprojeto" aria-valuemin="0"
+                                aria-valuemax="100" aria-valuenow="<?= $indicadoresSub['percentual'] ?>">
+                                <i style="width: <?= $indicadoresSub['percentual'] ?>%"></i>
+                            </div>
+
+                            <p class="progress-detail">
+                                <?= $indicadoresSub['concluidas'] ?>
+                                de <?= $indicadoresSub['total'] ?>
+                                tarefas concluídas
+                            </p>
+                        </div>
+
+                        <?php if (count($tarefasSub) > 0): ?>
+
+                        <ul class="tasks">
+
+                            <?php foreach ($tarefasSub as $tarefa): ?>
+
+                            <?php
+                                    $nomeTarefa = htmlspecialchars(
+                                        $tarefa['nome'],
+                                        ENT_QUOTES,
+                                        'UTF-8'
+                                    );
+
+                                    $descricaoTarefa = htmlspecialchars(
+                                        $tarefa['descricao'] ?? '',
+                                        ENT_QUOTES,
+                                        'UTF-8'
+                                    );
+
+                                    $prazoTarefa = dataBrasileira(
+                                        $tarefa['data_prazo'] ?? ''
+                                    );
+
+                                    $statusTarefa = $tarefa['status'];
+                                    $classeTarefa = classeStatus($statusTarefa);
+                                ?>
+
+                            <li class="task <?= $classeTarefa ?>">
+
+                                <details class="task-details">
+
+                                    <summary class="task-info">
+
+                                        <span class="task-name">
+                                            <?= $nomeTarefa ?>
+                                        </span>
+
+                                        <span class="task-due">
+                                            Prazo: <?= $prazoTarefa ?>
+                                        </span>
+
+                                        <span class="badge <?= $classeTarefa ?>">
+                                            <?= textoStatus($statusTarefa) ?>
+                                        </span>
+
+                                    </summary>
+
+                                    <div class="task-extra">
+
+                                        <?php if (!empty($descricaoTarefa)): ?>
+                                        <p><?= nl2br($descricaoTarefa) ?></p>
+                                        <?php endif; ?>
+
+                                        <?php if (count($tarefa['subtarefas']) > 0): ?>
+
+                                        <ul class="subtasks">
+
+                                            <?php foreach ($tarefa['subtarefas'] as $sub): ?>
+
+                                            <?php
+                                                            $nomeSubTarefa = htmlspecialchars(
+                                                                $sub['nome'],
+                                                                ENT_QUOTES,
+                                                                'UTF-8'
+                                                            );
+
+                                                            $descricaoSubTarefa = htmlspecialchars(
+                                                                $sub['descricao'] ?? '',
+                                                                ENT_QUOTES,
+                                                                'UTF-8'
+                                                            );
+
+                                                            $prazoSubTarefa = dataBrasileira(
+                                                                $sub['data_prazo'] ?? ''
+                                                            );
+
+                                                            $statusSubTarefa = $sub['status'];
+                                                            $classeSubTarefa = classeStatus($statusSubTarefa);
+                                                        ?>
+
+                                            <li class="subtask <?= $classeSubTarefa ?>">
+
+                                                <details>
+
+                                                    <summary>
+                                                        <span class="task-name">
+                                                            <?= $nomeSubTarefa ?>
+                                                        </span>
+
+                                                        <span class="task-due">
+                                                            Prazo: <?= $prazoSubTarefa ?>
+                                                        </span>
+
+                                                        <span class="badge <?= $classeSubTarefa ?>">
+                                                            <?= textoStatus($statusSubTarefa) ?>
+                                                        </span>
+                                                    </summary>
+
+                                                    <?php if (!empty($descricaoSubTarefa)): ?>
+                                                    <p>
+                                                        <?= nl2br($descricaoSubTarefa) ?>
+                                                    </p>
+                                                    <?php endif; ?>
+
+                                                </details>
+
+                                            </li>
+
+                                            <?php endforeach; ?>
+
+                                        </ul>
+
+                                        <?php endif; ?>
+
+                                    </div>
+
+                                </details>
+
+                            </li>
+
+                            <?php endforeach; ?>
+
+                        </ul>
+
                         <?php else: ?>
-                        <li class="task-empty">Nenhuma tarefa cadastrada neste projeto.</li>
+
+                        <p class="task-empty">
+                            Nenhuma tarefa cadastrada neste subprojeto.
+                        </p>
+
                         <?php endif; ?>
+
+                    </details>
+
+                    <?php endforeach; ?>
+
+                    <?php else: ?>
+
+                    <p class="task-empty">
+                        Este projeto não possui subprojetos ativos.
+                    </p>
+
+                    <?php endif; ?>
+
+                    <?php else: ?>
+
+                    <!-- Projeto sem subprojetos: tarefas diretas -->
+                    <ul class="tasks">
+
+                        <?php if (count($lista_tarefas) > 0): ?>
+
+                        <?php foreach ($lista_tarefas as $tarefa): ?>
+
+                        <?php
+                        $nomeTarefa = htmlspecialchars(
+                            $tarefa['nome'],
+                            ENT_QUOTES,
+                            'UTF-8'
+                        );
+
+                        $descricaoTarefa = htmlspecialchars(
+                            $tarefa['descricao'] ?? '',
+                            ENT_QUOTES,
+                            'UTF-8'
+                        );
+
+                        $prazoTarefa = dataBrasileira(
+                            $tarefa['data_prazo'] ?? ''
+                        );
+
+                        $statusTarefa = $tarefa['status'];
+                        $classeTarefa = classeStatus($statusTarefa);
+                    ?>
+
+                        <li class="task <?= $classeTarefa ?>">
+
+                            <details class="task-details">
+
+                                <summary class="task-info">
+
+                                    <span class="task-name">
+                                        <?= $nomeTarefa ?>
+                                    </span>
+
+                                    <span class="task-due">
+                                        Prazo: <?= $prazoTarefa ?>
+                                    </span>
+
+                                    <span class="badge <?= $classeTarefa ?>">
+                                        <?= textoStatus($statusTarefa) ?>
+                                    </span>
+
+                                </summary>
+
+                                <div class="task-extra">
+
+                                    <?php if (!empty($descricaoTarefa)): ?>
+                                    <p><?= nl2br($descricaoTarefa) ?></p>
+                                    <?php endif; ?>
+
+                                    <?php if (count($tarefa['subtarefas']) > 0): ?>
+
+                                    <ul class="subtasks">
+
+                                        <?php foreach ($tarefa['subtarefas'] as $sub): ?>
+
+                                        <?php
+                                                $nomeSubTarefa = htmlspecialchars(
+                                                    $sub['nome'],
+                                                    ENT_QUOTES,
+                                                    'UTF-8'
+                                                );
+
+                                                $descricaoSubTarefa = htmlspecialchars(
+                                                    $sub['descricao'] ?? '',
+                                                    ENT_QUOTES,
+                                                    'UTF-8'
+                                                );
+
+                                                $prazoSubTarefa = dataBrasileira(
+                                                    $sub['data_prazo'] ?? ''
+                                                );
+
+                                                $statusSubTarefa = $sub['status'];
+                                                $classeSubTarefa = classeStatus($statusSubTarefa);
+                                            ?>
+
+                                        <li class="subtask <?= $classeSubTarefa ?>">
+
+                                            <details>
+
+                                                <summary>
+                                                    <span class="task-name">
+                                                        <?= $nomeSubTarefa ?>
+                                                    </span>
+
+                                                    <span class="task-due">
+                                                        Prazo: <?= $prazoSubTarefa ?>
+                                                    </span>
+
+                                                    <span class="badge <?= $classeSubTarefa ?>">
+                                                        <?= textoStatus($statusSubTarefa) ?>
+                                                    </span>
+                                                </summary>
+
+                                                <?php if (!empty($descricaoSubTarefa)): ?>
+                                                <p>
+                                                    <?= nl2br($descricaoSubTarefa) ?>
+                                                </p>
+                                                <?php endif; ?>
+
+                                            </details>
+
+                                        </li>
+
+                                        <?php endforeach; ?>
+
+                                    </ul>
+
+                                    <?php endif; ?>
+
+                                </div>
+
+                            </details>
+
+                        </li>
+
+                        <?php endforeach; ?>
+
+                        <?php else: ?>
+
+                        <li class="task-empty">
+                            Nenhuma tarefa cadastrada neste projeto.
+                        </li>
+
+                        <?php endif; ?>
+
                     </ul>
+
+                    <?php endif; ?>
 
                     <div class="project-actions">
                         <a class="btn btn-edit" href="editar_projeto.php?id=<?= $id ?>">
@@ -262,7 +728,7 @@ function dataBrasileira($data) {
                             </button>
                         </form>
                     </div>
-                </div>
+
             </article>
             <?php endwhile; ?>
             <?php else: ?>

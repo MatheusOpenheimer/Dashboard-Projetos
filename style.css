@@ -7,10 +7,16 @@
       4. Estrutura da página
       5. Botões
       6. Cards de resumo
-      7. Lista de projetos e tarefas
+      7. Lista de projetos e tarefas (projetos.php)
       8. Formulário de projeto
       9. Tarefas e subtarefas no formulário
-     10. Celular e acessibilidade
+     10. Subprojetos no formulário
+     11. Modais, popup e validação
+     12. Celular e acessibilidade
+
+   Este arquivo é compartilhado por index.php (junto com
+   dashboard.css), projetos.php, criar_projeto.php e
+   editar_projeto.php.
    ========================================================== */
 
 
@@ -28,6 +34,7 @@
   --cinza-borda: #d9dde3;
   --cinza-texto: #687386;        /* textos secundários: datas, dicas, notas */
   --vermelho: #b42318;           /* botões de remover */
+  --erro: #d93025;               /* campos com pendência na validação */
 
   /* Azul claro da área de subtarefas (formulário) */
   --sub-fundo: #eaf3ff;
@@ -35,6 +42,11 @@
   --sub-card-fundo: #d7eaff;
   --sub-card-borda: #80b5f2;
   --sub-titulo: #174a83;
+
+  /* Bege dos subprojetos (formulário) */
+  --subprojeto-fundo: #f5edda;
+  --subprojeto-borda: #dfcfaa;
+  --subprojeto-titulo: #665333;
 
   /* Brilho branco usado nos botões e na busca */
   --brilho: rgba(255, 255, 255, 0.55);
@@ -82,6 +94,11 @@ button {
   cursor: pointer;
 }
 
+/* Impede que ícones ultrapassem o tamanho do elemento */
+svg {
+  max-width: 100%;
+}
+
 /* O atributo "hidden" sempre esconde, mesmo em elementos com display: grid ou flex */
 [hidden] {
   display: none !important;
@@ -115,14 +132,15 @@ main :focus-visible {
 
 .brand {
   display: inline-block;
-  width: 120px;  /* Largura do logo */
-  min-height: 50px;  /* Altura obrigatória para elementos vazios */
+  width: 120px;                  /* largura do logo */
+  min-height: 50px;              /* altura obrigatória para elementos vazios */
 
   background-image: url("logo.png");
-  background-size: contain; /* Mostra o logo inteiro sem cortar */
+  background-size: contain;      /* mostra o logo inteiro sem cortar */
   background-repeat: no-repeat;
   background-position: center;
 }
+
 /* --- Botões Home e Projetos --- */
 .nav-links {
   display: flex;
@@ -144,6 +162,7 @@ main :focus-visible {
 .nav-btn svg {
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
 }
 
 .nav-btn:hover {
@@ -233,14 +252,14 @@ main {
   color: var(--azul-logo);
 }
 
-/* Link "Voltar para projetos" */
+/* Botão "Voltar para projetos" */
 .voltar {
-  font-size: 20px;
-  border: none;
-  background: transparent;
   display: inline-block;
   margin-bottom: 14px;
+  border: none;
+  background: transparent;
   color: var(--azul-logo);
+  font-size: 20px;
   font-weight: 500;
   cursor: pointer;
   transition: transform 0.9s ease, color 0.3s ease;
@@ -252,11 +271,11 @@ main {
 }
 
 
-
 /* ==========================================================
    5. BOTÕES
-   .btn      = botão principal (azul escuro)
-   .btn-sec  = botão secundário (branco, para "Cancelar")
+   .btn         = botão principal (azul escuro)
+   .btn-sec     = botão secundário (branco, para "Cancelar")
+   .btn-delete  = botão de ação destrutiva (vermelho)
    Funcionam tanto em <button> quanto em <a>.
    ========================================================== */
 .btn,
@@ -293,10 +312,31 @@ main {
   background: var(--cinza-claro);
 }
 
+.btn-delete {
+  margin-left: 5px;
+  border: none;
+  background-color: #ad0011;
+  color: #fff;
+  cursor: pointer;
+}
+
+.btn-delete:hover {
+  background-color: #bb2d3b;
+}
+
 /* Botão "Editar" no rodapé do card de projeto */
 .btn-edit {
   min-width: 132px;
   padding: 10px 22px;
+}
+
+/* Ícones dentro de botões */
+button svg,
+.btn svg,
+.btn-sec svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 
@@ -333,6 +373,7 @@ main {
 
 /* ==========================================================
    7. LISTA DE PROJETOS E TAREFAS
+   Usada por projetos.php e (em parte) por index.php.
    ========================================================== */
 
 /* --- Grade que organiza os cards dos projetos --- */
@@ -354,6 +395,30 @@ main {
   background: var(--branco);
   box-shadow: 0 8px 24px rgba(8, 6, 64, 0.07);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Projeto não viável: só muda as cores */
+.project.nao-viavel {
+  color: #000;
+  background: #63000060;
+}
+
+.project.nao-viavel .project-head {
+  background: #680000;
+}
+
+/* Projeto pausado: muda as cores e repete borda, canto e sombra do card
+   para vencer a etiqueta ".pausado" definida mais abaixo */
+.project.pausado {
+  color: #000;
+  border: 1px solid var(--cinza-borda);
+  border-radius: var(--borda-arredondada);
+  background: #9ebbfa;
+  box-shadow: 0 8px 24px rgba(8, 6, 64, 0.07);
+}
+
+.project.pausado .project-head {
+  background: #013f52;
 }
 
 .project:hover {
@@ -388,24 +453,26 @@ main {
   padding: 0 22px 20px;
 }
 
-/* --- Barra de progresso --- */
-.progress {
-  padding: 14px 10px 6px;
+/* --- Etiquetas "pausado" e "ativo" --- */
+.pausado,
+.ativo {
+  border: 2px solid white;
+  border-radius: 5px;
+  color: white;
+  box-shadow: 2px 2px 4px 0 #fff;
 }
 
 .pausado {
   background-color: #ad0011;
-  border: 2px solid white;
-  border-radius: 5px;
-  color: white;
-  box-shadow: 2px 2px 4px 0px #fff
 }
-.ativo{
+
+.ativo {
   background-color: #198754;
-  border: 2px solid white;
-  border-radius: 5px;
-  color: white;
-  box-shadow: 2px 2px 4px 0px #fff
+}
+
+/* --- Barra de progresso --- */
+.progress {
+  padding: 14px 10px 6px;
 }
 
 .progress-top {
@@ -468,6 +535,15 @@ main {
 
 .task-info {
   min-width: 0;
+  list-style: none;
+}
+
+.task-info::-webkit-details-marker {
+  display: none;
+}
+
+.task-info::marker {
+  content: "";
 }
 
 .task-name {
@@ -497,6 +573,86 @@ main {
   font-size: 0.9rem;
 }
 
+/* --- Tarefas e subtarefas expansíveis (<details>) --- */
+.task-details > summary,
+.subtask details > summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.task-extra {
+  padding: 12px 16px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.task-extra > p,
+.subtask details > p {
+  margin: 8px 0;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.subtasks {
+  margin: 12px 0 0;
+  padding: 10px 10px 10px 28px;
+  background: #eaf3ff;
+  border-radius: 8px;
+}
+
+.subtask {
+  padding: 10px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.subtask:last-child {
+  margin-bottom: 0;
+}
+
+.subtask details > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.subtask details > p {
+  padding: 8px 0 0;
+}
+
+/* --- Seção de subprojeto dentro do card --- */
+.subproject-section {
+  margin-top: 20px;
+  padding: 15px;
+  border: 1px solid #dce3ec;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.subproject-section .progress {
+  margin-bottom: 16px;
+}
+
+.subproject-head {
+  cursor: pointer;
+  list-style: none;
+}
+
+.subproject-head::-webkit-details-marker {
+  display: none;
+}
+
+.subproject-head::marker {
+  content: "";
+}
+
+.subproject-head h3 {
+  margin: 0 0 14px;
+  font-size: 17px;
+  color: #24364b;
+}
+
 /* --- Etiquetas de status --- */
 .badge {
   flex: none;
@@ -524,8 +680,8 @@ main {
 
 .badge.late {                    /* Atrasada */
   background: #710e0e;
-    border-color: #a83d50;
-    color: #ff8494;
+  border-color: #a83d50;
+  color: #ff8494;
 }
 
 /* --- Rodapé do card com o botão Editar --- */
@@ -557,6 +713,27 @@ main {
 .empty p {
   margin: 0;
   color: var(--cinza-texto);
+}
+
+/* --- Mensagens de retorno --- */
+.alerta {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+
+  border: 1.5px solid var(--preto);
+  border-radius: var(--borda-pequena);
+  background: var(--branco);
+  font-weight: 500;
+}
+
+.mensagem-sucesso {
+  margin-bottom: 20px;
+  color: #198754;
+}
+
+.mensagem-erro {
+  margin-bottom: 20px;
+  color: #dc3545;
 }
 
 
@@ -683,17 +860,6 @@ main {
   border-top: 1px solid var(--cinza-claro);
 }
 
-/* Aviso de erro acima do formulário */
-.alerta {
-  margin-bottom: 18px;
-  padding: 12px 16px;
-
-  border: 1.5px solid var(--preto);
-  border-radius: var(--borda-pequena);
-  background: var(--branco);
-  font-weight: 500;
-}
-
 
 /* ==========================================================
    9. TAREFAS E SUBTAREFAS NO FORMULÁRIO
@@ -783,9 +949,7 @@ main {
   color: var(--sub-titulo);
 }
 
-/* Área azul que agrupa todas as subtarefas de uma tarefa
-   (dois nomes porque o HTML usa um em cada página) */
-.subtarefas-iniciais,
+/* Área azul que agrupa todas as subtarefas de uma tarefa */
 .subtarefas-container {
   grid-column: 1 / -1;
   padding: 1rem;
@@ -806,9 +970,151 @@ main {
   font: inherit;
 }
 
+/* --- Recolher e expandir tarefas e subtarefas --- */
+
+/* Os campos ficam dentro desta div, mas continuam alinhados na grade da caixa */
+.conteudo-recolhivel {
+  display: contents;
+}
+
+.alternar-recolhimento {
+  background-color: #000a51;
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.alternar-recolhimento:hover {
+  background-color: #5853ec;
+}
+
 
 /* ==========================================================
-   10. CELULAR E ACESSIBILIDADE
+   10. SUBPROJETOS NO FORMULÁRIO
+   ========================================================== */
+
+/* Destaque visual dos subprojetos */
+#area-subprojetos .subprojeto-form {
+  margin: 16px 0;
+  padding: 20px;
+  border: 1px solid var(--subprojeto-borda);
+  border-radius: 12px;
+  background-color: var(--subprojeto-fundo);
+  box-shadow: 0 2px 6px rgba(80, 60, 25, 0.06);
+}
+
+#area-subprojetos .subprojeto-form > legend {
+  padding: 0 8px;
+  color: var(--subprojeto-titulo);
+  font-weight: 700;
+}
+
+#area-subprojetos .subprojeto-form .tarefas-cabecalho {
+  margin-top: 14px;
+}
+
+#area-subprojetos .lista-tarefas-subprojeto {
+  margin-top: 12px;
+}
+
+#area-subprojetos .lista-tarefas-subprojeto > .tarefa-form {
+  margin-top: 12px;
+}
+
+/* Controle para recolher e expandir o conteúdo de cada subprojeto */
+.subprojeto-form > .alternar-subprojeto {
+  margin: 4px 0 14px;
+}
+
+.subprojeto-conteudo {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+
+/* ==========================================================
+   11. MODAIS, POPUP E VALIDAÇÃO
+   ========================================================== */
+
+/* --- Modal de mensagens e pendências (escondido com [hidden]) --- */
+.modal-erro {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.modal-conteudo {
+  width: min(100%, 440px);
+  padding: 28px;
+  background: #fff;
+  color: #222;
+  border-radius: 12px;
+  box-shadow: 0 10px 35px rgba(0, 0, 0, 0.25);
+}
+
+.modal-conteudo h2 {
+  margin-top: 0;
+}
+
+.modal-conteudo p {
+  overflow-wrap: anywhere;
+}
+
+/* --- Popup (<dialog>): confirmação ao sair e projeto salvo --- */
+.popup {
+  width: min(92vw, 440px);
+  padding: 28px;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+  color: #222;
+  box-shadow: 0 10px 35px rgba(0, 0, 0, 0.25);
+}
+
+.popup::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.popup h2 {
+  margin-top: 0;
+}
+
+.popup p {
+  overflow-wrap: anywhere;
+}
+
+/* --- Validação --- */
+
+/* Campo com pendência (o !important vence o estilo dos campos do formulário) */
+.invalido {
+  border: 3px solid var(--erro) !important;
+  outline: 2px solid rgba(217, 48, 37, 0.25);
+}
+
+/* Grupo de responsáveis sem ninguém marcado */
+.responsaveis.invalido {
+  border-radius: 8px;
+}
+
+/* Lista de pendências dentro do modal */
+.lista-erros {
+  margin: 12px 0 20px;
+  padding-left: 20px;
+  text-align: left;
+}
+
+.lista-erros li {
+  margin-bottom: 6px;
+}
+
+
+/* ==========================================================
+   12. CELULAR E ACESSIBILIDADE
    Fica no fim do arquivo para vencer as regras acima.
    ========================================================== */
 
@@ -891,126 +1197,4 @@ main {
   * {
     transition: none !important;
   }
-}
-.conteudo-recolhivel {
-    display: contents;
-}
-
-.conteudo-recolhivel[hidden] {
-    display: none;
-}
-.alternar-recolhimento {
- background-color: #000a51;
-    border-color: #ffffff;
-    color: rgb(255 255 255);
-}
-.alternar-recolhimento:hover {
-  background-color: #5853ec;
-}
-.btn-delete {
-    margin-left: 5px;
-    background-color: #ad0011;
-    color: #fff;
-    border: none;
-    cursor: pointer;
-}
-
-.btn-delete:hover {
-    background-color: #bb2d3b;
-}
-
-.mensagem-sucesso {
-    color: #198754;
-    margin-bottom: 20px;
-}
-
-.mensagem-erro {
-    color: #dc3545;
-    margin-bottom: 20px;
-}
-/* ==========================================================
-   11. CONTROLE DO TAMANHO DOS ÍCONES
-   ========================================================== */
-
-/* Ícones da navegação */
-.nav-btn svg {
-    width: 18px;
-    height: 18px;
-    flex-shrink: 0;
-}
-
-/* Ícones dentro de botões */
-button svg,
-.btn svg,
-.btn-sec svg {
-    width: 18px;
-    height: 18px;
-    flex-shrink: 0;
-}
-
-/* Ícones de busca */
-.search svg {
-    width: 18px;
-    height: 18px;
-}
-
-/* Impede que SVGs ultrapassem o tamanho do elemento */
-svg {
-    max-width: 100%;
-}
-/* Fundo escuro do modal */
-.modal-erro {
-    position: fixed;
-    inset: 0;
-    z-index: 9999;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    background: rgba(0, 0, 0, 0.6);
-}
-
-/* Esconde o modal quando não estiver sendo utilizado */
-.modal-erro[hidden] {
-    display: none;
-}
-
-/* Caixa de conteúdo */
-.modal-conteudo {
-    width: min(100%, 440px);
-    padding: 28px;
-    background: #fff;
-    color: #222;
-    border-radius: 12px;
-    box-shadow: 0 10px 35px rgba(0, 0, 0, 0.25);
-}
-
-.modal-conteudo h2 {
-    margin-top: 0;
-}
-
-.modal-conteudo p {
-    overflow-wrap: anywhere;
-}
-/* Campo com pendência na validação */
-.invalido {
-    border: 3px solid #d93025 !important;
-    outline: 2px solid rgba(217, 48, 37, 0.25);
-}
-
-/* Grupo de responsáveis sem ninguém marcado */
-.responsaveis.invalido {
-    border: 1px solid #d93025;
-    border-radius: 8px;
-}
-
-/* Lista de pendências dentro do modal */
-.lista-erros {
-    margin: 12px 0 20px;
-    padding-left: 20px;
-    text-align: left;
-}
-
-.lista-erros li {
-    margin-bottom: 6px;
 }

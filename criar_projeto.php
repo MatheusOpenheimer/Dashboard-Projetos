@@ -9,14 +9,16 @@ function contarItens($tarefasPost)
     $total = ["tarefas" => 0, "subtarefas" => 0];
 
     foreach ($tarefasPost as $tarefa) {
-        if (trim($tarefa["nome"] ?? "") === "") {
+        if (campoTexto($tarefa, "nome") === "") {
             continue;
         }
 
         $total["tarefas"]++;
 
-        foreach (($tarefa["subtarefas"] ?? []) as $subtarefa) {
-            if (trim($subtarefa["nome"] ?? "") !== "") {
+        $subtarefas = is_array($tarefa["subtarefas"] ?? null) ? $tarefa["subtarefas"] : [];
+
+        foreach ($subtarefas as $subtarefa) {
+            if (campoTexto($subtarefa, "nome") !== "") {
                 $total["subtarefas"]++;
             }
         }
@@ -30,16 +32,17 @@ function contarItens($tarefasPost)
    ========================================================== */
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $nome = trim($_POST["nome"] ?? "");
-    $dataInicio = $_POST["data_inicio"] ?? "";
-    $dataPrazo = $_POST["data_prazo"] ?? "";
-    $status = $_POST["status"] ?? "pendente";
-    $critica = $_POST["critica"] ?? "media";
-    $tarefasPost = $_POST["tarefas"] ?? [];
+    $dataInicio = trim($_POST["data_inicio"] ?? "");
+    $dataPrazo = trim($_POST["data_prazo"] ?? "");
+    $status = valorPermitido($_POST["status"] ?? "", statusValidos(), "pendente");
+    $critica = valorPermitido($_POST["critica"] ?? "", CRITICIDADES, "media");
+    $temSubprojetos = ($_POST["tem_subprojetos"] ?? "0") === "1";
+    $tarefasPost = postLista("tarefas");
+    $subprojetosPost = postLista("subprojetos");
 
-    // Avisa exatamente o que está faltando, inclusive qual tarefa
     $erros = array_merge(
         validarProjeto($nome, $dataInicio, $dataPrazo),
-        validarTarefas($tarefasPost)
+        validarEstrutura($temSubprojetos, $tarefasPost, $subprojetosPost, $dataInicio, $dataPrazo)
     );
 
     if (!empty($erros)) {
@@ -63,13 +66,32 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         $idProjeto = mysqli_insert_id($conn);
 
-        foreach ($tarefasPost as $tarefa) {
-            salvarTarefa($conn, $idProjeto, $tarefa);
+        if ($temSubprojetos) {
+            foreach ($subprojetosPost as $subprojeto) {
+                salvarSubprojeto($conn, $idProjeto, $subprojeto);
+            }
+        } else {
+            foreach ($tarefasPost as $tarefa) {
+                salvarTarefa($conn, $idProjeto, $tarefa);
+            }
         }
 
+        atualizarStatusProjeto($conn, $idProjeto);
         mysqli_commit($conn);
 
-        $total = contarItens($tarefasPost);
+        if ($temSubprojetos) {
+            $total = ["tarefas" => 0, "subtarefas" => 0];
+
+            foreach ($subprojetosPost as $subprojeto) {
+                $tarefasDoSubprojeto = is_array($subprojeto["tarefas"] ?? null) ? $subprojeto["tarefas"] : [];
+                $contagem = contarItens($tarefasDoSubprojeto);
+
+                $total["tarefas"] += $contagem["tarefas"];
+                $total["subtarefas"] += $contagem["subtarefas"];
+            }
+        } else {
+            $total = contarItens($tarefasPost);
+        }
 
         responderAjax(true, "Projeto salvo!", [], [
             "total_tarefas"    => $total["tarefas"],
@@ -78,15 +100,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     } catch (Throwable $erro) {
         mysqli_rollback($conn);
 
-        responderAjax(
-            false,
-            "Não foi possível salvar o projeto: " . $erro->getMessage()
-        );
+        // O detalhe técnico vai para o log do servidor, não para o usuário
+        registrarErroInterno($erro);
+
+        responderAjax(false, "Não foi possível salvar o projeto. Tente novamente em instantes.");
     }
 }
 
 // Pessoas disponíveis para atribuição
 $pessoas = buscarPessoas($conn);
+
+// Opções seguras para colocar dentro de <script>
+const JSON_SEGURO = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT;
 ?>
 
 <!DOCTYPE html>
@@ -101,6 +126,7 @@ $pessoas = buscarPessoas($conn);
         href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,500;0,700;1,800&family=Public+Sans:wght@400;500;600&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="subprojeto.css">
     <title>Criação de projeto | CUSTOM</title>
 </head>
 
@@ -130,15 +156,14 @@ $pessoas = buscarPessoas($conn);
 
     <!-- ===== CONTEÚDO ===== -->
     <main class="form-page">
-        <button type="button" class="voltar" onclick="confirmarSaida(() => history.go(-1))">
+        <button type="button" class="voltar" onclick="confirmarSaida(() => { location.href = 'projetos.php'; })">
             &larr; Voltar para projetos
         </button>
 
         <div class="page-head">
             <div>
                 <h1>Novo projeto</h1>
-                <p>Preencha os dados do projeto e cadastre as tarefas iniciais. As subtarefas poderão ser adicionadas
-                    depois.</p>
+                <p>Preencha os dados do projeto e escolha como deseja organizar as atividades.</p>
             </div>
         </div>
 
@@ -169,8 +194,22 @@ $pessoas = buscarPessoas($conn);
                 </select>
             </label>
 
+            <fieldset class="campo campo-full">
+                <legend>Organização do projeto</legend>
+                <label><input type="radio" name="tem_subprojetos" value="0" checked> Não possui subprojetos (tarefas diretamente no projeto)</label>
+                <label><input type="radio" name="tem_subprojetos" value="1"> Sim, possui subprojetos</label>
+            </fieldset>
+
+            <section class="campo-full" id="area-subprojetos" hidden>
+                <div class="tarefas-cabecalho">
+                    <div><h2>Subprojetos</h2><p>Crie os subprojetos e organize as tarefas de cada um.</p></div>
+                    <button type="button" class="btn-sec" id="adicionarSubprojeto">+ Adicionar subprojeto</button>
+                </div>
+                <div id="lista-subprojetos"></div>
+            </section>
+
             <!-- ===== TAREFAS INICIAIS DO PROJETO ===== -->
-            <section class="campo-full tarefas-iniciais" aria-labelledby="titulo-tarefas">
+            <section class="campo-full tarefas-iniciais" id="area-tarefas-diretas" aria-labelledby="titulo-tarefas">
                 <div class="tarefas-cabecalho">
                     <div>
                         <h2 id="titulo-tarefas">Tarefas iniciais</h2>
@@ -179,16 +218,14 @@ $pessoas = buscarPessoas($conn);
                     <button type="button" class="btn-sec" id="botaoAdicionarTarefa">+ Adicionar tarefa</button>
                 </div>
 
-                <div id="lista-tarefas">
-                    
-                </div>
+                <div id="lista-tarefas"></div>
 
                 <p class="tarefas-nota">As tarefas são opcionais neste momento. O projeto pode ser criado sem tarefas.
                 </p>
             </section>
 
             <div class="form-acoes campo-full">
-                <button type="button" class="btn-sec" onclick="confirmarSaida(() => history.go(-1))">
+                <button type="button" class="btn-sec" onclick="confirmarSaida(() => { location.href = 'projetos.php'; })">
                     Cancelar
                 </button>
                 <button type="submit" class="btn">Salvar projeto</button>
@@ -231,288 +268,42 @@ $pessoas = buscarPessoas($conn);
     <script src="js/projeto_comum.js"></script>
     <script src="js/validacao_projeto.js"></script>
     <script>
-    // ===== ELEMENTOS DA PÁGINA =====
-    const inicio = document.getElementById('data_inicio');
-    const prazo = document.getElementById('data_prazo');
-    const listaTarefas = document.getElementById('lista-tarefas');
-    const botaoAdicionarTarefa = document.getElementById('botaoAdicionarTarefa');
-    const formCard = document.querySelector('.form-card');
     const popupSalvo = document.getElementById('popupSalvo');
     const resumoProjetoSalvo = document.getElementById('resumoProjetoSalvo');
     const botaoOkSalvo = document.getElementById('botaoOkSalvo');
 
-    // O índice começa em 0, pois as tarefas serão criadas automaticamente.
-    let proximoIndiceTarefa = 0;
-
-    // Pessoas disponíveis para atribuição
-    const pessoas = <?= json_encode(
-            $pessoas,
-            JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
-        ) ?>;
-
     // A data de início começa com o dia de hoje
-    inicio.value = new Date().toLocaleDateString('en-CA');
+    document.getElementById('data_inicio').value = new Date().toLocaleDateString('en-CA');
 
-    // ===== FUNÇÕES AUXILIARES =====
-
-    // Aplica os limites de data nas tarefas e subtarefas.
-    function ajustaPrazos() {
-        prazo.min = inicio.value;
-
-        document.querySelectorAll('.prazo-tarefa').forEach(campo => {
-            campo.min = inicio.value;
-            campo.max = prazo.value || '';
-        });
-
-        // O prazo da subtarefa não pode passar do prazo da própria tarefa
-        document.querySelectorAll('.prazo-subtarefa').forEach(campo => {
-            const prazoTarefa = campo.closest('.tarefa-form').querySelector('.prazo-tarefa');
-
-            campo.min = inicio.value;
-            campo.max = prazoTarefa.value || prazo.value || '';
-        });
-    }
-
-    // Esconde o botão de remover quando só existe uma tarefa.
-    function atualizaTitulosTarefas() {
-        const tarefas = listaTarefas.querySelectorAll('.tarefa-form');
-
-        tarefas.forEach(tarefa => {
-            tarefa.querySelector('.remover-tarefa').hidden = tarefas.length === 1;
-        });
-    }
-
-    // ===== ADICIONAR SUBTAREFA =====
-    // "mostrar" é false ao criar as subtarefas padrão na abertura da página,
-    // para a tela não rolar até a última subtarefa assim que carregar.
-    function adicionarSubtarefa(tarefa, nomeInicial = '', mostrar = true) {
-        const indiceTarefa = tarefa.dataset.indice;
-        const indiceSubtarefa = Number(tarefa.dataset.proximoSubindice);
-        const prefixo = `tarefas[${indiceTarefa}][subtarefas][${indiceSubtarefa}]`;
-
-        tarefa.dataset.proximoSubindice = indiceSubtarefa + 1;
-
-        const subtarefa = document.createElement('fieldset');
-        subtarefa.className = 'subtarefa-form';
-
-        subtarefa.innerHTML = `
-                <legend>Subtarefa</legend>
-                <button type="button" class="remover-subtarefa">Remover</button>
-
-                <label class="campo campo-full">Nome da subtarefa
-                    <input type="text" name="${prefixo}[nome]" maxlength="200" placeholder="Ex.: Criar formulário de login">
-                </label>
-
-                <label class="campo campo-full">Descrição (opcional)
-                    <textarea name="${prefixo}[descricao]" rows="3" maxlength="1000" placeholder="Descreva o que precisa ser feito"></textarea>
-                </label>
-
-                <label class="campo campo-full">Caminho do arquivo (opcional)
-                    <input type="text" name="${prefixo}[caminho_arquivo]" maxlength="500" placeholder="Cole o caminho completo do arquivo na rede">
-                </label>
-
-                <label class="campo">Prazo da subtarefa
-                    <input type="date" name="${prefixo}[data_prazo]" class="prazo-subtarefa">
-                </label>
-
-                <label class="campo">Status
-                    <select name="${prefixo}[status]">${OPCOES_STATUS}</select>
-                </label>
-
-                <fieldset class="campo campo-full responsaveis">
-                    <legend>Responsáveis</legend>
-                    <div class="chips">
-                        ${gerarResponsaveis(`${prefixo}[responsaveis][]`)}
-                    </div>
-                </fieldset>
-            `;
-
-        // Preenche o nome inicial da subtarefa, quando informado.
-        subtarefa.querySelector('input[name$="[nome]"]').value = nomeInicial;
-
-        ativarMinimizar(subtarefa);
-        tarefa.querySelector('.lista-subtarefas').appendChild(subtarefa);
-
-        ajustaPrazos();
-
-        // Abre a subtarefa nova, leva a tela até ela e foca o nome
-        if (mostrar) {
-            mostrarItemNovo(subtarefa);
-        }
-    }
-
-    // ===== ADICIONAR TAREFA =====
-    function adicionarTarefa(nomeInicial = '', subtarefasIniciais = []) {
-        const indice = proximoIndiceTarefa++;
-
-        const tarefa = document.createElement('fieldset');
-        tarefa.className = 'tarefa-form';
-        tarefa.dataset.indice = indice;
-        tarefa.dataset.proximoSubindice = 0;
-
-        tarefa.innerHTML = `
-            <legend>Tarefa</legend>
-            <button type="button" class="remover-tarefa" aria-label="Remover tarefa">Remover</button>
-
-            <label class="campo campo-full">Nome da tarefa
-                <input type="text" name="tarefas[${indice}][nome]" maxlength="200" placeholder="Nome da tarefa">
-            </label>
-
-            <label class="campo campo-full">Descrição (opcional)
-                <textarea name="tarefas[${indice}][descricao]" rows="3" maxlength="1000" placeholder="Descreva o que precisa ser feito"></textarea>
-            </label>
-
-            <label class="campo campo-full">Caminho do arquivo (opcional)
-                <input type="text" name="tarefas[${indice}][caminho_arquivo]" maxlength="500" placeholder="Cole o caminho completo do arquivo na rede">
-            </label>
-
-            <label class="campo">Prazo da tarefa
-                <input type="date" name="tarefas[${indice}][data_prazo]" class="prazo-tarefa">
-            </label>
-
-            <label class="campo">Status
-                <select name="tarefas[${indice}][status]">${OPCOES_STATUS}</select>
-            </label>
-
-            <fieldset class="campo campo-full responsaveis">
-                <legend>Responsáveis</legend>
-                <div class="chips">
-                    ${gerarResponsaveis(`tarefas[${indice}][responsaveis][]`)}
-                </div>
-            </fieldset>
-
-            <div class="campo-full subtarefas-iniciais">
-                <div class="tarefas-cabecalho">
-                    <strong>Subtarefas</strong>
-                    <button type="button" class="btn-sec adicionar-subtarefa">
-                        + Adicionar subtarefa
-                    </button>
-                </div>
-
-                <div class="lista-subtarefas"></div>
-            </div>
-        `;
-
-        // Preenche o nome da tarefa.
-        tarefa.querySelector('input[name$="[nome]"]').value = nomeInicial;
-
-        ativarMinimizar(tarefa);
-        listaTarefas.appendChild(tarefa);
-
-        // Cria as subtarefas iniciais (sem rolar a tela até elas).
-        subtarefasIniciais.forEach(nomeSubtarefa => {
-            adicionarSubtarefa(tarefa, nomeSubtarefa, false);
-        });
-
-        atualizaTitulosTarefas();
-        ajustaPrazos();
-
-        return tarefa;
-    }
-
-    // Botão para adicionar novas tarefas manualmente:
-    // abre a tarefa nova, leva a tela até ela e foca o nome.
-    botaoAdicionarTarefa.addEventListener('click', () => {
-        const tarefa = adicionarTarefa();
-
-        mostrarItemNovo(tarefa);
-    });
-
-    // ===== EVENTOS DA LISTA DE TAREFAS =====
-    listaTarefas.addEventListener('click', evento => {
-        const botaoAdicionar = evento.target.closest('.adicionar-subtarefa');
-        if (botaoAdicionar) {
-            adicionarSubtarefa(botaoAdicionar.closest('.tarefa-form'));
-            return;
-        }
-
-        const botaoRemoverSub = evento.target.closest('.remover-subtarefa');
-        if (botaoRemoverSub) {
-            botaoRemoverSub.closest('.subtarefa-form').remove();
-            return;
-        }
-
-        const botaoRemoverTarefa = evento.target.closest('.remover-tarefa');
-        if (botaoRemoverTarefa) {
-            botaoRemoverTarefa.closest('.tarefa-form').remove();
-            atualizaTitulosTarefas();
-        }
-    });
-
-    listaTarefas.addEventListener('change', evento => {
-        if (evento.target.classList.contains('prazo-tarefa')) {
-            ajustaPrazos();
-        }
-    });
-
-    // ===== EVENTOS DE DATA =====
-    inicio.addEventListener('change', ajustaPrazos);
-    prazo.addEventListener('change', ajustaPrazos);
-
-    // ===== ENVIO DO FORMULÁRIO =====
-    // A validação e o aviso de pendências ficam em js/validacao_projeto.js
-    formCard.addEventListener('submit', evento => {
-        evento.preventDefault();
-
-        enviarFormulario(formCard, resultado => {
-            if (typeof liberarSaida === 'function') liberarSaida();
-
+    iniciarFormularioProjeto({
+        pessoas: <?= json_encode($pessoas, JSON_SEGURO) ?>,
+        rotulosStatus: <?= json_encode(ROTULOS_STATUS, JSON_SEGURO) ?>,
+        aoSalvar: resultado => {
             resumoProjetoSalvo.textContent =
                 `Projeto criado com ${resultado.total_tarefas} tarefa(s) e ${resultado.total_subtarefas} subtarefa(s).`;
 
             popupSalvo.showModal();
-        });
-    });
-
-    // O popup de sucesso só fecha pelo botão OK
-    popupSalvo.addEventListener('cancel', evento => evento.preventDefault());
-
-    botaoOkSalvo.addEventListener('click', () => {
-        window.location.href = 'projetos.php';
-    });
-
-    // ===== INICIALIZAÇÃO =====
-    // Estrutura padrão de tarefas do projeto.
-    const estruturaInicial = [
-        {
-            nome: 'PLANEJAMENTO',
-            subtarefas: []
-        },
-        {
-            nome: 'ENTRADA',
-            subtarefas: [
-                'especificação técnica',
-                'cronograma'
-            ]
-        },
-        {
-            nome: 'EXECUÇÃO',
-            subtarefas: [
-                'validação protótipo',
-                'verificação protótipo'
-            ]
-        },
-        {
-            nome: 'SAÍDAS',
-            subtarefas: []
-        },
-        {
-            nome: 'ALTERAÇÕES',
-            subtarefas: []
-        },
-        {
-            nome: 'ANÁLISE CRÍTICA',
-            subtarefas: []
         }
+    });
+
+    // O popup de sucesso só fecha pelo botão OK.
+    // location.replace evita que o "Voltar" do navegador reabra o formulário em branco.
+    popupSalvo.addEventListener('cancel', evento => evento.preventDefault());
+    botaoOkSalvo.addEventListener('click', () => location.replace('projetos.php'));
+
+    // Estrutura padrão de tarefas do projeto (criada recolhida, sem rolar a tela).
+    const estruturaInicial = [
+        { nome: 'PLANEJAMENTO', subtarefas: [] },
+        { nome: 'ENTRADA', subtarefas: ['especificação técnica', 'cronograma'] },
+        { nome: 'EXECUÇÃO', subtarefas: ['validação protótipo', 'verificação protótipo'] },
+        { nome: 'SAÍDAS', subtarefas: [] },
+        { nome: 'ALTERAÇÕES', subtarefas: [] },
+        { nome: 'ANÁLISE CRÍTICA', subtarefas: [] }
     ];
 
-    // Cria automaticamente as tarefas e subtarefas.
     estruturaInicial.forEach(item => {
-        adicionarTarefa(item.nome, item.subtarefas);
+        adicionarTarefa({ nome: item.nome, subtarefas: item.subtarefas, mostrar: false });
     });
-
-    iniciarTratamentoDeErros();
-    ajustaPrazos();
     </script>
 </body>
 
