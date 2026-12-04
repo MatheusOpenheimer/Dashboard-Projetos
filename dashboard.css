@@ -1173,6 +1173,7 @@ body.modo-escuro .file-path {
 
 body.modo-escuro .subproject-details {
     background-color: #010021;
+    border-left: 5px solid #fff;
 }
 
 /* Rodapé */
