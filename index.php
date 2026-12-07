@@ -1803,86 +1803,111 @@
     const limparFiltros = document.getElementById("limparFiltros");
     const pesquisaAtividades = document.getElementById("pesquisaAtividades");
     const filtroAno = document.getElementById("filtroAno");
-
-
+        
     function aplicarFiltros() {
         const statusSelecionado = filtroStatus.value;
         const responsavelSelecionado = filtroResponsavel.value;
         const textoPesquisa = pesquisaAtividades.value.toLowerCase().trim();
 
-        // Percorre os projetos.
+        // Percorre cada projeto.
         document.querySelectorAll(".project-card").forEach(projeto => {
-            const tarefas = projeto.querySelectorAll(".project-tasks > ul.tasks > li.task");
-            const nomeProjeto = projeto.querySelector("h3").textContent.toLowerCase();
 
-            // Verifica se o próprio projeto corresponde aos filtros.
+            const nomeProjeto = projeto.querySelector("h3")?.textContent.toLowerCase() ?? "";
+
+            // Verifica o status do projeto.
             const statusProjeto = projeto.dataset.status;
+            const projetoAtrasado =
+                projeto.querySelector(".project-status.atrasado") !== null;
 
-            const projetoAtrasado = projeto.querySelector(".project-status.atrasado") !== null;
+            const correspondeStatusProjeto =
+                !statusSelecionado ||
+                (statusSelecionado === "atrasado"
+                    ? projetoAtrasado
+                    : statusProjeto === statusSelecionado);
 
-            const correspondeStatusProjeto = !statusSelecionado || (statusSelecionado === "atrasado" ?
-                projetoAtrasado : statusProjeto === statusSelecionado);
-
-            const correspondePesquisaProjeto = !textoPesquisa ||
-                nomeProjeto.includes(textoPesquisa);
+            const correspondePesquisaProjeto =
+                !textoPesquisa || nomeProjeto.includes(textoPesquisa);
 
             let possuiAtividadeVisivel = false;
 
-            // Percorre as tarefas principais.
+            // ==========================================
+            // 1. FILTRAR TAREFAS E SUBTAREFAS
+            // ==========================================
+
+            // Este seletor agora encontra tarefas diretas
+            // e também tarefas que estão dentro dos subprojetos.
+            const tarefas = projeto.querySelectorAll(
+                ".project-tasks ul.tasks > li.task"
+            );
+
             tarefas.forEach(tarefa => {
+
                 const statusTarefa = tarefa.dataset.status;
 
-                const responsaveisTarefa = tarefa.dataset.responsaveis
+                const responsaveisTarefa = (tarefa.dataset.responsaveis || "")
                     .split(",")
                     .filter(codigo => codigo !== "");
 
-                const nomeTarefa = tarefa.querySelector(".task-summary")
-                    .textContent.toLowerCase();
+                const nomeTarefa =
+                    tarefa.querySelector(".task-summary")?.textContent.toLowerCase() ?? "";
 
-                const tarefaAtrasada = tarefa.querySelector(".badge.late") !== null;
+                const tarefaAtrasada =
+                    tarefa.querySelector(".task-summary .badge.late") !== null;
 
-                const correspondeStatusTarefa = !statusSelecionado || (statusSelecionado ===
-                    "atrasado" ? tarefaAtrasada : statusTarefa === statusSelecionado);
+                const correspondeStatusTarefa =
+                    !statusSelecionado ||
+                    (statusSelecionado === "atrasado"
+                        ? tarefaAtrasada
+                        : statusTarefa === statusSelecionado);
 
-                const correspondeResponsavelTarefa = !responsavelSelecionado ||
+                const correspondeResponsavelTarefa =
+                    !responsavelSelecionado ||
                     responsaveisTarefa.includes(responsavelSelecionado);
 
-                const correspondePesquisaTarefa = !textoPesquisa ||
+                const correspondePesquisaTarefa =
+                    !textoPesquisa ||
                     nomeProjeto.includes(textoPesquisa) ||
                     nomeTarefa.includes(textoPesquisa);
 
-                // Verifica se a tarefa principal corresponde aos filtros.
                 const tarefaCorresponde =
                     correspondeStatusTarefa &&
                     correspondeResponsavelTarefa &&
                     correspondePesquisaTarefa;
 
-                // Percorre as subtarefas da tarefa atual.
+                // ==========================================
+                // 2. FILTRAR SUBTAREFAS
+                // ==========================================
+
                 const subtarefas = tarefa.querySelectorAll(".subtask-item");
 
                 let possuiSubtarefaVisivel = false;
 
                 subtarefas.forEach(subtarefa => {
+
                     const statusSubtarefa = subtarefa.dataset.status;
 
-                    const responsaveisSubtarefa = subtarefa.dataset.responsaveis
+                    const responsaveisSubtarefa = (subtarefa.dataset.responsaveis || "")
                         .split(",")
                         .filter(codigo => codigo !== "");
 
-                    const nomeSubtarefa = subtarefa.querySelector(".subtask-summary")
-                        .textContent.toLowerCase();
+                    const nomeSubtarefa =
+                        subtarefa.querySelector(".subtask-summary")?.textContent.toLowerCase() ?? "";
 
-                    const subtarefaAtrasada = subtarefa.querySelector(".badge.late") !== null;
+                    const subtarefaAtrasada =
+                        subtarefa.querySelector(".subtask-summary .badge.late") !== null;
 
-                    const correspondeStatusSubtarefa = !statusSelecionado ||
-                        (statusSelecionado === "atrasado" ?
-                            subtarefaAtrasada :
-                            statusSubtarefa === statusSelecionado);
+                    const correspondeStatusSubtarefa =
+                        !statusSelecionado ||
+                        (statusSelecionado === "atrasado"
+                            ? subtarefaAtrasada
+                            : statusSubtarefa === statusSelecionado);
 
-                    const correspondeResponsavelSubtarefa = !responsavelSelecionado ||
+                    const correspondeResponsavelSubtarefa =
+                        !responsavelSelecionado ||
                         responsaveisSubtarefa.includes(responsavelSelecionado);
 
-                    const correspondePesquisaSubtarefa = !textoPesquisa ||
+                    const correspondePesquisaSubtarefa =
+                        !textoPesquisa ||
                         nomeProjeto.includes(textoPesquisa) ||
                         nomeTarefa.includes(textoPesquisa) ||
                         nomeSubtarefa.includes(textoPesquisa);
@@ -1900,8 +1925,9 @@
                     }
                 });
 
-                // A tarefa aparece se ela própria ou alguma subtarefa corresponder.
-                const tarefaVisivel = tarefaCorresponde || possuiSubtarefaVisivel;
+                // A tarefa aparece se ela ou alguma subtarefa corresponder.
+                const tarefaVisivel =
+                    tarefaCorresponde || possuiSubtarefaVisivel;
 
                 tarefa.hidden = !tarefaVisivel;
 
@@ -1911,20 +1937,104 @@
                 }
             });
 
-            // O projeto aparece se corresponder aos filtros ou possuir atividades correspondentes.
+            // ==========================================
+            // 3. FILTRAR SUBPROJETOS
+            // ==========================================
+
+            const subprojetos = projeto.querySelectorAll(
+                ".project-subprojects > .subproject-details"
+            );
+
+            let possuiSubprojetoVisivel = false;
+
+            subprojetos.forEach(subprojeto => {
+
+                const statusSubprojeto = subprojeto.dataset.status;
+
+                const nomeSubprojeto =
+                    subprojeto.querySelector(".subproject-summary")?.textContent.toLowerCase() ?? "";
+
+                const descricaoSubprojeto =
+                    subprojeto.querySelector(".subproject-description")?.textContent.toLowerCase() ?? "";
+
+                const subprojetoAtrasado =
+                    subprojeto.querySelector(".subproject-summary .badge.late") !== null;
+
+                const correspondeStatusSubprojeto =
+                    !statusSelecionado ||
+                    (statusSelecionado === "atrasado"
+                        ? subprojetoAtrasado
+                        : statusSubprojeto === statusSelecionado);
+
+                const correspondePesquisaSubprojeto =
+                    !textoPesquisa ||
+                    nomeProjeto.includes(textoPesquisa) ||
+                    nomeSubprojeto.includes(textoPesquisa) ||
+                    descricaoSubprojeto.includes(textoPesquisa);
+
+                // Verifica se existe alguma tarefa visível dentro do subprojeto.
+                const tarefasSubprojeto = subprojeto.querySelectorAll(
+                    ".subproject-content ul.tasks > li.task"
+                );
+
+                let possuiTarefaVisivel = false;
+
+                tarefasSubprojeto.forEach(tarefa => {
+                    if (!tarefa.hidden) {
+                        possuiTarefaVisivel = true;
+                    }
+                });
+
+                // Se houver filtro de responsável, o subprojeto precisa
+                // possuir pelo menos uma atividade com esse responsável.
+                const correspondeResponsavelSubprojeto =
+                    !responsavelSelecionado || possuiTarefaVisivel;
+
+                const subprojetoCorresponde =
+                    correspondeStatusSubprojeto &&
+                    correspondePesquisaSubprojeto &&
+                    correspondeResponsavelSubprojeto;
+
+                // Também mantém o subprojeto se alguma atividade dele corresponder.
+                const subprojetoVisivel =
+                    subprojetoCorresponde || possuiTarefaVisivel;
+
+                subprojeto.hidden = !subprojetoVisivel;
+
+                if (subprojetoVisivel) {
+                    possuiSubprojetoVisivel = true;
+
+                    subprojeto.open = true;
+                }
+            });
+
+            // ==========================================
+            // 4. FILTRAR PROJETO PRINCIPAL
+            // ==========================================
+
+            const correspondeResponsavelProjeto =
+                !responsavelSelecionado || possuiAtividadeVisivel;
+
             const projetoCorresponde =
                 correspondeStatusProjeto &&
                 correspondePesquisaProjeto &&
-                (!responsavelSelecionado || possuiAtividadeVisivel);
+                correspondeResponsavelProjeto;
 
-            projeto.hidden = !(projetoCorresponde || possuiAtividadeVisivel);
+            // O projeto também aparece quando algum subprojeto
+            // ou alguma atividade dentro dele corresponde ao filtro.
+            const projetoVisivel =
+                projetoCorresponde ||
+                possuiAtividadeVisivel ||
+                possuiSubprojetoVisivel;
 
-            // Abre o próprio projeto.
-            if (!projeto.hidden) {
+            projeto.hidden = !projetoVisivel;
+
+            if (projetoVisivel) {
                 projeto.open = true;
             }
         });
     }
+
 
 
     filtroStatus.addEventListener("change", aplicarFiltros);
