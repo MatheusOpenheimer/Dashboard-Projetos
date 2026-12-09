@@ -109,6 +109,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         registrarErroInterno($erro);
 
         responderAjax(false, "Não foi possível salvar as alterações. Tente novamente em instantes.");
+        //responderAjax(false, "DEBUG: " . $erro->getMessage());
     }
 }
 
